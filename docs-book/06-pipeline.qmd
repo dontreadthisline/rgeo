@@ -1,0 +1,58 @@
+# 从 PBF 到行 {#sec-pipeline}
+
+::: {.callout-important title="本章问题"}
+1.5 GB 的全国 PBF 里有 1.48 亿个节点，16 GB 内存的机器怎么把它抽干净？为什么离线用 Python、在线用 Go，中间用 ndjson 解耦？2,174 万行召回数据入库，内存怎么做到有界？
+:::
+
+在线链路的全部前提是库里已经有数据。这条离线管线把全国 OSM 抽成实体行，把 DataV 抓成行政边界——全部设计压在一条真实的约束上：**开发机 16 GB 内存**。全国 PBF 解压后节点 1.48 亿、最大 node id 已到 140 亿，任何"全量位置缓存"的抽取姿势（osmium 的 flex_mem / dense 模式）都会当场爆掉。解法是收缩、分片、逐块：
+
+```{=html}
+<svg viewBox="0 0 700 200" style="display:block;max-width:660px;margin:10px auto 6px;" role="img" aria-label="离线管线：预收缩、网格分片、抽取、合并、COPY">
+  <defs><marker id="ar6" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#0e6b5c"/></marker></defs>
+  <g stroke="#0e6b5c" stroke-width="1.5" fill="none">
+    <path d="M112 40 H 160" marker-end="url(#ar6)"/><path d="M262 40 H 310" marker-end="url(#ar6)"/>
+    <path d="M455 40 H 503" marker-end="url(#ar6)"/><path d="M588 40 H 620" marker-end="url(#ar6)"/>
+  </g>
+  <g text-anchor="middle" font-family="ui-monospace,Menlo,monospace">
+    <rect x="30" y="24" width="82" height="32" rx="4" fill="#eef4f2" stroke="#0e6b5c"/>
+    <text x="71" y="38" font-size="10.5" fill="#1c2b2d">china.pbf</text><text x="71" y="50" font-size="9" fill="#5f7072">1.5 GB</text>
+    <rect x="162" y="24" width="100" height="32" rx="4" fill="#eef4f2" stroke="#0e6b5c"/>
+    <text x="212" y="38" font-size="10.5" fill="#1c2b2d">tags-filter</text><text x="212" y="50" font-size="9" fill="#5f7072">业务标签收缩</text>
+    <rect x="312" y="24" width="143" height="32" rx="4" fill="#eef4f2" stroke="#0e6b5c"/>
+    <text x="383" y="38" font-size="10.5" fill="#1c2b2d">12 块网格分片</text><text x="383" y="50" font-size="9" fill="#5f7072">单块峰值 ~3 GB</text>
+    <rect x="505" y="24" width="83" height="32" rx="4" fill="#eef4f2" stroke="#0e6b5c"/>
+    <text x="546" y="38" font-size="10.5" fill="#1c2b2d">去重合并</text><text x="546" y="50" font-size="9" fill="#5f7072">ndjson</text>
+    <rect x="622" y="24" width="60" height="32" rx="4" fill="#f6efe7" stroke="#c2410c"/>
+    <text x="652" y="38" font-size="10.5" fill="#7c3a12">COPY</text><text x="652" y="50" font-size="9" fill="#a05a2c">3 分钟</text>
+  </g>
+  <!-- 分片网格 -->
+  <g stroke="#0e6b5c" stroke-width="1.1" fill="rgba(14,107,92,.06)">
+    <rect x="240" y="90" width="120" height="72"/>
+    <path d="M270 90 V162 M300 90 V162 M330 90 V162 M240 114 H360 M240 138 H360"/>
+  </g>
+  <g fill="#c2410c" opacity=".75">
+    <rect x="300" y="90" width="30" height="24"/><rect x="270" y="114" width="30" height="24"/>
+  </g>
+  <text x="300" y="182" font-size="10" fill="#5f7072" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">4×3 网格，重块（橙色）先行抽取</text>
+  <text x="350" y="60" font-size="9.5" fill="#5f7072" text-anchor="middle" font-family="ui-monospace,Menlo,monospace"> </text>
+  <text x="350" y="196" font-size="11.5" fill="#5f7072" text-anchor="middle" font-family="'Kaiti SC','STKaiti',KaiTi,serif">两条独立链路：OSM 走 tags-filter→分片→抽取，DataV 走递归下载→合并，最终都汇成 ndjson</text>
+</svg>
+```
+
+**tags-filter 预收缩**是内存可行性的第一关键：只保留带业务标签的对象（POI 标签九类、`highway`、AOI 白名单标签、`type=multipolygon`），纯几何节点流整条排除——POI 与道路的世界不需要那些坐标，1.48 亿节点在进入抽取器之前就过滤掉大半。
+
+**网格分片 4×3**是第二关键：经度五刀、纬度三刀切成 12 块 bbox，`osmium extract` 逐块产出子 PBF，单块抽取的位置缓存峰值约 3 GB。分片带来跨块重复（osmium 对跨界对象完整保留），抽取后按 `(osm_type, osm_id)` 全局去重一次，`pois/addrs/streets/aois/interps` 五个 ndjson 就是管线的终点产物。
+
+抽取器本体是 pyosmium 的单遍流式处理：PBF 内 nodes → ways → relations 的顺序保证关系装配可就地完成（way 坐标与标签先攒、relation 到达时 polygonize 装配多环，shapely 负责 outer/inner）；分类规则（POI 九类标签、街道 highway 白名单十五级、AOI 二十四组白名单加 50 km² 面积上限）全部是纯函数，mypy strict 零错误。**街道要求有 name、AOI 只收白名单语义面**——评审 P1#2/P1#3 的数据治理在这里落地，弱语义大片面（居住区、林地）从源头被挡住，无名路不产生对输出无意义的行。
+
+## 语言分工与 ndjson 契约
+
+在线 Go、离线 Python 不是口味问题，是被两件生态事实决定的：S2 的多边形能力（S2Polygon、Coverer）只有 Go 官方库完整（Python 的 s2sphere 缺 AOI/行政 covering 所需的关键件）；OSM PBF 解析生态 Python 最成熟（pyosmium 含增量 diff）。于是covering 预计算在 Go 侧的导入命令里完成（`rgeo:import` 负责采样、covering、cellkey），Python 管线只产出几何与属性的 ndjson——**Go 导入器不直接啃 PBF，绕开 Go 侧 OSM 解析的弱项**。ndjson 是两边的契约：一行一实体、五个文件、字段名即 schema。
+
+## COPY：有界内存的千万行导入
+
+导入器是 Go 侧的 `rgeo:import`：读 ndjson、算 LeafKey / 采样 / covering、写库。全部走 PostgreSQL 的 COPY 协议，`copyBatcher` 攒满 10 万行 flush 一次——内存峰值是行数上限乘行宽的常数，全国 2,174 万召回行导入 3 分钟完成。事务包住全表（drop + create 的全量重建模式），失败即回滚，库里永远只有一份完整数据。
+
+行政区侧同构：`rgeo:admin` 读 DataV 合并后的 GeoJSON（363 个文件递归下载、台湾 71000 等 404 自动跳过、流式合并出 3,237 个 feature），GCJ02 转 WGS84、算 L0–12 covering、rings 与 PostGIS geometry 双列写入——8 秒。
+
+管线最后一步是 `rgeo:selftest`（第 7 章）：三个不变式在每个数据集上跑过才算构建完成。`scripts/build-dataset.sh` 把以上全部串成一条命令，冒烟数据集（`make-smoke-data` 合成实体与边界）走通 import → admin → selftest → serve 全链路——第 8 章讲跑通之后的服务接口。

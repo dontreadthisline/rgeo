@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>坐标的归处 — rgeo</title>
+<meta name="description" content="基于 OSM 与 DataV 行政边界的反地理编码设计之书：空间索引用字符串前缀、一个库两套机制、空结果走行政兜底。被全国数据集与高德 30 点对比检验的设计推理。">
+<style>
+:root {
+  --ink: #1c2b2d; --dim: #5f7072; --faint: #9aa8a9;
+  --accent: #0e6b5c; --accent-deep: #0a5246; --signal: #c2410c;
+  --panel: #eef4f2; --border: rgba(14,107,92,.18);
+  --paper: #faf9f6;
+  --serif: "Noto Serif SC","Songti SC","STSong",Georgia,serif;
+  --kai: "Kaiti SC","STKaiti",KaiTi,"Xingkai SC",serif;
+  --sans: -apple-system,"PingFang SC","Noto Sans SC",sans-serif;
+  --mono: ui-monospace,"SF Mono",Menlo,monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body { background: var(--paper); color: var(--ink); font-family: var(--sans); line-height: 1.9; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 0 28px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { color: var(--accent-deep); }
+
+/* ---------- nav ---------- */
+nav { position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+  background: rgba(250,249,246,.93); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border); }
+nav .bar { max-width: 1000px; margin: 0 auto; padding: 12px 28px;
+  display: flex; align-items: baseline; gap: 18px; }
+nav .brand { font-family: var(--kai); font-size: 21px; color: var(--ink); }
+nav .brand b { color: var(--accent); font-weight: 600; }
+nav .links { margin-left: auto; display: flex; gap: 22px; font-size: 13.5px; }
+nav .links a { color: var(--dim); }
+nav .links a:hover { color: var(--accent); }
+
+/* ---------- hero ---------- */
+.screen { min-height: 100vh; display: flex; flex-direction: column;
+  justify-content: center; padding: 96px 0 56px; position: relative; }
+.hero { text-align: center; position: relative; }
+.cellfield { position: absolute; inset: 0; pointer-events: none; opacity: .55; }
+.hero .kicker { font: 500 13.5px var(--mono); color: var(--accent);
+  letter-spacing: 4px; margin-bottom: 26px; }
+.hero h1 { font-family: var(--kai); font-weight: 500; font-size: 64px;
+  line-height: 1.25; letter-spacing: 2px; }
+.hero h1 .fade { color: var(--faint); }
+.hero .sub { margin: 22px auto 0; font-size: 18.5px; color: var(--dim);
+  max-width: 640px; }
+.hero .thesis { margin: 44px auto 0; max-width: 720px;
+  font-family: var(--serif); font-size: 17.5px; line-height: 2.2;
+  border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  padding: 26px 14px; text-align: left; }
+.hero .thesis b { color: var(--accent); font-weight: 600; }
+.hero .thesis .mark { color: var(--signal); font-weight: 600; }
+.hero .cta { margin-top: 68px; display: flex; gap: 16px 40px;
+  justify-content: center; align-items: baseline; flex-wrap: wrap; }
+.cta-link { font-family: var(--serif); font-style: italic; font-size: 18px;
+  color: var(--ink); border-bottom: 1px solid var(--ink); padding-bottom: 2px;
+  transition: border-color .2s, color .2s; }
+.cta-link:hover { border-bottom-color: transparent; color: var(--accent-deep); }
+.cta-link .arr { font-style: normal; font-family: var(--mono);
+  font-size: 14px; margin-left: 5px; color: var(--accent); }
+
+/* ---------- 洞见屏：三列 ---------- */
+.insight { padding: 110px 0; }
+.insight h2, .chapters h2 { font-family: var(--serif); font-size: 33px;
+  font-weight: 600; text-align: center; margin-bottom: 14px; }
+.insight .lead, .chapters .lead { text-align: center; color: var(--dim);
+  font-size: 15.5px; margin-bottom: 52px; }
+.trio { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0; }
+.paradigm { padding: 36px 30px; border-top: 1px solid var(--border); }
+.paradigm + .paradigm { border-left: 1px solid var(--border); }
+.paradigm .n { font: 600 12.5px var(--mono); color: var(--signal);
+  letter-spacing: 2px; }
+.paradigm .t { font-family: var(--serif); font-size: 21.5px; font-weight: 600;
+  margin: 8px 0 6px; }
+.paradigm .s { color: var(--dim); font-size: 14px; margin-bottom: 22px; }
+.paradigm .v { display: flex; align-items: center; justify-content: center;
+  min-height: 185px; }
+@media (max-width: 900px) {
+  .trio { grid-template-columns: 1fr; }
+  .paradigm + .paradigm { border-left: none; }
+  .hero h1 { font-size: 44px; }
+}
+
+/* ---------- 章节屏 ---------- */
+.chapters { padding: 110px 0 90px; }
+.route { margin: 0 auto; width: 100%; max-width: 780px; display: block; }
+.chap-list { max-width: 720px; margin: 30px auto 0; }
+.chap { display: flex; align-items: baseline; gap: 20px;
+  padding: 15px 10px; border-bottom: 1px solid var(--border);
+  transition: background .18s, padding-left .18s; }
+.chap:hover { background: var(--panel); padding-left: 22px; }
+.chap .no { font: 600 13px var(--mono); color: var(--signal);
+  letter-spacing: 1.5px; min-width: 54px; }
+.chap .t { font-family: var(--serif); font-size: 19px; font-weight: 600; }
+.chap .d { margin-left: auto; color: var(--faint); font-size: 13px;
+  text-align: right; }
+.chap a { color: inherit; display: flex; gap: 20px; align-items: baseline;
+  width: 100%; }
+
+/* ---------- footer ---------- */
+footer { border-top: 1px solid var(--border); padding: 34px 0 46px; }
+footer .wrap { display: flex; gap: 26px; flex-wrap: wrap; font-size: 13.5px;
+  color: var(--dim); }
+footer .sp { margin-left: auto; font-family: var(--kai); color: var(--faint); }
+
+/* ---------- svg 公共 ---------- */
+.cell { stroke: var(--accent); stroke-width: 1.1; fill: none; }
+.cell.hit { fill: rgba(14,107,92,.10); }
+.node { fill: #fff; stroke: var(--accent); stroke-width: 1.5; }
+.node.hot { fill: var(--signal); stroke: var(--signal); }
+.qdisk { fill: none; stroke: var(--dim); stroke-width: 1.2;
+  stroke-dasharray: 3 3; }
+.coarse { stroke: var(--signal); stroke-width: 1.4; fill: rgba(194,65,12,.05);
+  stroke-dasharray: 5 3; }
+.flow-label { font: 500 12px var(--mono); fill: var(--dim); }
+
+/* 入场动画 */
+.rise { opacity: 0; transform: translateY(18px);
+  transition: opacity .7s ease, transform .7s ease; }
+.on .rise { opacity: 1; transform: none; }
+.on .rise.d1 { transition-delay: .12s; }
+.on .rise.d2 { transition-delay: .24s; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="bar">
+    <div class="brand">坐标<span style="color:var(--faint)">的</span><b>归处</b></div>
+    <div class="links">
+      <a href="book.html" data-bl="1">设计之书</a>
+      <a href="07-diff.html" data-bl="1">高德对比</a>
+      <a href="08-api.html" data-bl="1">接口参考</a>
+    </div>
+  </div>
+</nav>
+
+<!-- ============ 第一屏：hero（cell 四叉网格 + 查询圆 + 命中格） ============ -->
+<section class="screen">
+  <svg class="cellfield" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <pattern id="cellp" width="160" height="160" patternUnits="userSpaceOnUse">
+        <g stroke="rgba(14,107,92,.09)" fill="none" stroke-width="1">
+          <rect x="0" y="0" width="80" height="80"/>
+          <rect x="80" y="0" width="40" height="40"/>
+          <rect x="80" y="40" width="20" height="20"/>
+          <rect x="120" y="40" width="40" height="40"/>
+          <rect x="0" y="80" width="40" height="40"/>
+          <rect x="40" y="80" width="40" height="20"/>
+          <rect x="40" y="100" width="20" height="20"/>
+          <rect x="120" y="80" width="20" height="20"/>
+          <rect x="140" y="80" width="20" height="20"/>
+          <rect x="120" y="100" width="20" height="20"/>
+          <rect x="140" y="100" width="20" height="20"/>
+          <rect x="0" y="120" width="80" height="40"/>
+          <rect x="80" y="120" width="80" height="40"/>
+        </g>
+        <g fill="rgba(14,107,92,.16)">
+          <circle cx="90" cy="50" r="2.4"/><circle cx="50" cy="110" r="2.4"/>
+          <circle cx="130" cy="110" r="2.4"/><circle cx="150" cy="90" r="2.4"/>
+        </g>
+      </pattern>
+    </defs>
+    <rect width="1200" height="800" fill="url(#cellp)"/>
+    <!-- 查询圆与 cover 命中格 -->
+    <circle class="qdisk" cx="860" cy="330" r="64" opacity=".8"/>
+    <g class="cell hit" opacity=".85">
+      <rect x="800" y="270" width="60" height="60"/>
+      <rect x="860" y="270" width="30" height="30"/>
+      <rect x="860" y="300" width="30" height="30"/>
+      <rect x="890" y="300" width="30" height="30"/>
+      <rect x="860" y="330" width="60" height="30"/>
+    </g>
+    <circle class="node hot" cx="860" cy="330" r="6" opacity=".9"/>
+    <g font-family="Kaiti SC,STKaiti,KaiTi,serif" font-size="15" fill="var(--dim)" opacity=".8">
+      <text x="860" y="418" text-anchor="middle">这里，是哪里？</text>
+    </g>
+    <g font-family="ui-monospace,Menlo,monospace" font-size="11" fill="rgba(92,112,114,.85)">
+      <text x="800" y="258">cover 前缀 × 5</text>
+    </g>
+  </svg>
+  <div class="wrap hero">
+    <div class="kicker">REVERSE · GEO · CODING</div>
+    <h1>坐标<span class="fade">的</span>归处</h1>
+    <p class="sub">基于 OSM 与 DataV 行政边界的反地理编码服务 —
+      一本被全国数据集与高德 30 点对比检验过的设计之书</p>
+    <div class="thesis">
+      地理编码把名字换成坐标；反地理编码要换回来。大多数空间系统在数据库里装一棵空间树；
+      这个系统把球面压成<b>四进制字符串</b>——父格的 key 是子格 key 的前缀，
+      B-tree 的字典序就是空间序，<span class="mark">空间索引从此是一次排序</span>。
+      给一个坐标找到它该被叫作什么，从荒野到 CBD 楼下，是全书要解的问题。
+    </div>
+    <div class="cta">
+      <a class="cta-link" href="book.html" data-bl="1">读设计之书<span class="arr">-&gt;</span></a>
+      <a class="cta-link" href="07-diff.html" data-bl="1">看与高德的对比<span class="arr">-&gt;</span></a>
+      <a class="cta-link" href="08-api.html" data-bl="1">查接口参考<span class="arr">-&gt;</span></a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 第二屏：三个核心设计 ============ -->
+<section class="insight wrap" id="insight">
+  <h2>三个核心设计</h2>
+  <p class="lead">空间关系交给字符串排序、三种几何共用一条 SQL、精度不足时逐级降级</p>
+  <div class="trio">
+    <div class="paradigm">
+      <div class="n">设计 01</div>
+      <div class="t">空间索引 → 字符串前缀</div>
+      <p class="s">S2 cellid 压成四进制 key：父格前缀即子格前缀，B-tree 字典序即空间序。
+        一列 text COLLATE "C" 就是空间索引，PostGIS 退回离线校验。</p>
+      <div class="v">
+        <svg width="300" height="180" viewBox="0 0 300 180">
+          <g class="cell">
+            <rect x="30" y="20" width="140" height="140"/>
+            <rect x="30" y="20" width="70" height="70" stroke-width="1.6"/>
+            <rect x="30" y="20" width="35" height="35" class="cell hit" stroke-width="2"/>
+          </g>
+          <g font-family="var(--mono)" font-size="11" fill="var(--dim)">
+            <text x="178" y="42">"2"</text>
+            <text x="178" y="72">"21"</text>
+            <text x="178" y="102" fill="var(--accent)" font-weight="600">"213"</text>
+          </g>
+          <path d="M172 96 H 196" stroke="var(--faint)" stroke-width="1" stroke-dasharray="3 3"/>
+          <text x="150" y="182" text-anchor="middle" class="flow-label" font-size="10.5">包含关系 = 前缀关系</text>
+        </svg>
+      </div>
+    </div>
+    <div class="paradigm">
+      <div class="n">设计 02</div>
+      <div class="t">双向的召回</div>
+      <p class="s">点存 leaf、线存采样点、面存 covering，2,174 万行同一种三元组。
+        区间扫后代、等值查祖先——一条 SQL 收齐，大 AOI 内部点不再漏。</p>
+      <div class="v">
+        <svg width="300" height="180" viewBox="0 0 300 180">
+          <rect class="coarse" x="30" y="24" width="130" height="120"/>
+          <g class="cell hit">
+            <rect x="60" y="54" width="35" height="35"/><rect x="95" y="54" width="35" height="35"/>
+            <rect x="60" y="89" width="35" height="35"/><rect x="95" y="89" width="35" height="35"/>
+          </g>
+          <circle class="qdisk" cx="112" cy="106" r="26"/>
+          <circle class="node hot" cx="112" cy="106" r="4.5"/>
+          <g font-family="var(--mono)" font-size="10" fill="var(--dim)">
+            <text x="44" y="16" fill="var(--signal)">粗格 k ⊇ p → 等值命中</text>
+            <text x="44" y="166">细格 leaf → 区间扫</text>
+          </g>
+          <text x="150" y="86" text-anchor="middle" class="flow-label" font-size="10.5">两种嵌叠，一条 SQL</text>
+        </svg>
+      </div>
+    </div>
+    <div class="paradigm">
+      <div class="n">设计 03</div>
+      <div class="t">精度 → 置信度分级</div>
+      <p class="s">门址 4 · POI/AOI 3 · 街道 2 · 行政兜底 1。召回全空不是错误——
+        行政链把自己包装成答案，置信度 1，永远有结果可以返回。</p>
+      <div class="v">
+        <svg width="300" height="180" viewBox="0 0 300 180">
+          <g stroke="var(--accent)" stroke-width="1.5" fill="rgba(14,107,92,.08)">
+            <path d="M50 150 L50 122 L92 122 L92 94 L134 94 L134 66 L176 66 L176 38 L212 38"/>
+          </g>
+          <circle cx="212" cy="38" r="5" fill="var(--signal)"/>
+          <g font-family="var(--kai)" font-size="12.5" fill="var(--ink)" text-anchor="middle">
+            <text x="60" y="144">行政</text><text x="102" y="116">街道</text>
+            <text x="144" y="88">POI·AOI</text><text x="196" y="60" fill="var(--signal)">门址</text>
+          </g>
+          <g font-family="var(--mono)" font-size="9.5" fill="var(--faint)" text-anchor="middle">
+            <text x="60" y="160">conf 1</text><text x="102" y="132">conf 2</text>
+            <text x="144" y="104">conf 3</text><text x="196" y="76">conf 4</text>
+          </g>
+          <text x="130" y="176" text-anchor="middle" class="flow-label" font-size="10.5">最底层也总有结果</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 第三屏：章节 ============ -->
+<section class="chapters wrap" id="chapters">
+  <h2>八章，一条路线</h2>
+  <p class="lead">从一串经纬度出发，穿过前缀与召回，抵达名字的边界</p>
+  <svg class="route" viewBox="0 0 780 90" aria-hidden="true">
+    <path d="M30 45 H 750" stroke="var(--accent)" stroke-width="1.2" stroke-dasharray="2 6" fill="none"/>
+    <g fill="var(--accent)"><circle cx="30" cy="45" r="4"/><circle cx="130" cy="45" r="4"/>
+      <circle cx="230" cy="45" r="4"/><circle cx="330" cy="45" r="4"/>
+      <circle cx="430" cy="45" r="4"/><circle cx="530" cy="45" r="4"/>
+      <circle cx="630" cy="45" r="4"/><circle cx="750" cy="45" r="6" fill="var(--signal)"/></g>
+    <text x="30" y="26" text-anchor="middle" class="flow-label" font-size="9">缘起</text>
+    <text x="130" y="26" text-anchor="middle" class="flow-label" font-size="9">cellkey</text>
+    <text x="230" y="26" text-anchor="middle" class="flow-label" font-size="9">召回</text>
+    <text x="330" y="26" text-anchor="middle" class="flow-label" font-size="9">行政区</text>
+    <text x="430" y="26" text-anchor="middle" class="flow-label" font-size="9">排序</text>
+    <text x="530" y="26" text-anchor="middle" class="flow-label" font-size="9">管线</text>
+    <text x="630" y="26" text-anchor="middle" class="flow-label" font-size="9">对比</text>
+    <text x="750" y="26" text-anchor="middle" class="flow-label" font-size="9" fill="var(--signal)">接口</text>
+  </svg>
+  <div class="chap-list">
+    <a href="01-intro.html" data-bl="1"><div class="chap"><span class="no">第 1 章</span><span class="t">系统概览</span><span class="d">任务与规模 · 三条设计立场</span></div></a>
+    <a href="02-cellkey.html" data-bl="1"><div class="chap"><span class="no">第 2 章</span><span class="t">从球面到前缀</span><span class="d">四进制 key · COLLATE "C" · 进位</span></div></a>
+    <a href="03-recall.html" data-bl="1"><div class="chap"><span class="no">第 3 章</span><span class="t">前缀区间的召回</span><span class="d">三路召回 · 双向解析 · 精筛</span></div></a>
+    <a href="04-admin.html" data-bl="1"><div class="chap"><span class="no">第 4 章</span><span class="t">两套检索机制</span><span class="d">DataV · 祖先链 0..30 · PIP</span></div></a>
+    <a href="05-rank.html" data-bl="1"><div class="chap"><span class="no">第 5 章</span><span class="t">打分与兜底</span><span class="d">W·τ·H·B · 置信度 · 插值</span></div></a>
+    <a href="06-pipeline.html" data-bl="1"><div class="chap"><span class="no">第 6 章</span><span class="t">从 PBF 到行</span><span class="d">预收缩 · 网格分片 · COPY</span></div></a>
+    <a href="07-diff.html" data-bl="1"><div class="chap"><span class="no">第 7 章</span><span class="t">与高德的三十个点</span><span class="d">三不变式 · diff 矩阵 · 归因</span></div></a>
+    <a href="08-api.html" data-bl="1"><div class="chap"><span class="no">第 8 章</span><span class="t">接口参考</span><span class="d">/v1/reverse · artisan 命令</span></div></a>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>rgeo · Go + Goravel + pgx / Python + pyosmium</span>
+    <span><a href="book.html" data-bl="1">书</a> · <a href="07-diff.html" data-bl="1">对比</a> · <a href="08-api.html" data-bl="1">接口</a> · <a href="../README.md">源码</a></span>
+    <span class="sp">空间索引就是一次排序</span>
+  </div>
+</footer>
+
+<script>
+// 链接自适应：仅当落地页以源文件位置（…/docs-book/landing.html）被访问时，书链接加 book/ 前缀；
+// preview（输出挂根）、book/ 内副本、GitHub Pages 子路径均保持无前缀
+document.addEventListener('DOMContentLoaded', function () {
+  var inServe = /\/docs-book\/landing\.html$/.test(location.pathname);
+  if (!inServe) return;
+  document.querySelectorAll('a[data-bl]').forEach(function (a) {
+    a.href = 'book/' + a.getAttribute('href');
+  });
+});
+</script>
+<script>
+const io = new IntersectionObserver((es) => {
+  es.forEach((e) => { if (e.isIntersecting) e.target.classList.add('on'); });
+}, { threshold: 0.25 });
+document.querySelectorAll('.insight, .chapters').forEach((el) => io.observe(el));
+</script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+# 与高德的对比：三十个点 {#sec-diff}
+
+::: {.callout-important title="本章问题"}
+规则打分的参数没有评测集校准，设计承诺拿什么验证？答案分两层：进程内的不变式自检（机制正确性），与对标高德的 30 点 diff（输出质量）。两层各自的边界在哪里？
+:::
+
+反编码没有“正确答案”的数据集——一个坐标属于哪条路，不同图商有不同口径。可用的对比对象是高德网页版 regeo 接口：同一个 WGS84 输入点，rgeo 直查，高德侧先转 GCJ02，比对区县与道路两个维度。v1 在北京数据集上跑 18 点;数据升级到全国口径后复跑并扩到 30 点(北京 18 + 全国城市 12,覆盖地标、CBD、大 AOI 内部、主干道、居住区、机场、山区、边疆)。
+
+## 第一层：三个不变式
+
+`rgeo:selftest` 是每个数据集的验收步骤（评审 P2#3，设计时埋进来的三个可单测断言，恰好拦住全部三个召回 P0）：
+
+| 不变式 | 采样 | 全国数据集结果 |
+| ---- | ---- | ---- |
+| admin：进程内 PIP 与 PostGIS `ST_Contains` 一致 | 3,237 行政区 × 2 内部点 = 6,474 | 零不一致 |
+| AOI：内部点必召回该 AOI（拦 P0-1） | 300 AOI × 2 内部点 | 零缺失 |
+| 街道：30 m 近旁点必召回该街道（拦 P0-3） | 300 街道 | 零缺失 |
+
+第一条对照的是外部真值（PostGIS 的几何判定是这条链路的仲裁者，进程内射线法必须与它逐点一致）；后两条是完备性——双向 level 解析与 padding 修完后，"漏召回"这个类别的缺陷在这套数据上被清零。合入新数据后必跑，是这套系统的纪律。
+
+## 第二层：30 点 diff 矩阵
+
+| 维度 | v1（北京 18 点） | v2（全国 30 点） |
+| ---- | ---- | ---- |
+| 区县级一致 | 17/18（94%） | **30/30（100%）** |
+| 省级一致 | 18/18 | 30/30 |
+| 道路名完全一致（双方有路 n=24） | 11/14 | 21/24 |
+| 道路名包含匹配 | 3/14 | 3/24 |
+| rgeo 无路、高德有路 | 5/18 | 6/30 |
+
+```{=html}
+<svg viewBox="0 0 700 150" style="display:block;max-width:660px;margin:10px auto 6px;" role="img" aria-label="30 点区县一致性格阵">
+  <g fill="#0e6b5c">
+    <!-- 30 个格子：全部一致 -->
+    <rect x="40" y="30" width="16" height="16" rx="2"/><rect x="60" y="30" width="16" height="16" rx="2"/>
+    <rect x="80" y="30" width="16" height="16" rx="2"/><rect x="100" y="30" width="16" height="16" rx="2"/>
+    <rect x="120" y="30" width="16" height="16" rx="2"/><rect x="140" y="30" width="16" height="16" rx="2"/>
+    <rect x="160" y="30" width="16" height="16" rx="2"/><rect x="180" y="30" width="16" height="16" rx="2"/>
+    <rect x="200" y="30" width="16" height="16" rx="2"/><rect x="220" y="30" width="16" height="16" rx="2"/>
+    <rect x="240" y="30" width="16" height="16" rx="2"/><rect x="260" y="30" width="16" height="16" rx="2"/>
+    <rect x="280" y="30" width="16" height="16" rx="2"/><rect x="300" y="30" width="16" height="16" rx="2"/>
+    <rect x="40" y="52" width="16" height="16" rx="2"/><rect x="60" y="52" width="16" height="16" rx="2"/>
+    <rect x="80" y="52" width="16" height="16" rx="2"/><rect x="100" y="52" width="16" height="16" rx="2"/>
+    <rect x="120" y="52" width="16" height="16" rx="2"/><rect x="140" y="52" width="16" height="16" rx="2"/>
+    <rect x="160" y="52" width="16" height="16" rx="2"/><rect x="180" y="52" width="16" height="16" rx="2"/>
+    <rect x="200" y="52" width="16" height="16" rx="2"/><rect x="220" y="52" width="16" height="16" rx="2"/>
+    <rect x="240" y="52" width="16" height="16" rx="2"/><rect x="280" y="52" width="16" height="16" rx="2"/>
+  </g>
+  <text x="345" y="43" font-size="11" fill="#5f7072" font-family="ui-monospace,Menlo,monospace">区县 30/30 一致（v1 的唯一差异</text>
+  <text x="345" y="59" font-size="11" fill="#5f7072" font-family="ui-monospace,Menlo,monospace">已随全国数据得到验证）</text>
+  <g fill="rgba(194,65,12,.75)">
+    <rect x="260" y="52" width="16" height="16" rx="2" fill="#0e6b5c"/>
+  </g>
+  <text x="40" y="100" font-size="10.5" fill="#5f7072" font-family="ui-monospace,Menlo,monospace">道路：■ 完全一致 ×21   ▨ 包含匹配 ×3   □ rgeo 无路 ×6（全部在园区/机场/山区内部）</text>
+  <text x="350" y="130" font-size="11.5" fill="#5f7072" text-anchor="middle" font-family="'Kaiti SC','STKaiti',KaiTi,serif">两行格阵的含义不同：上行是机制问题，下行是数据问题</text>
+</svg>
+```
+
+v1 唯一的区县差异（大兴机场判入河北）在导入全国区县后与高德完全一致——归因是数据覆盖范围而非算法错误，并且经实测验证：全国口径下含边疆城市与跨省边界点，区县一致率 100%。这条结论同时验证了第 4 章的整条链路（DataV 边界 + covering 查表 + PIP + 直辖市特判)在真实中国行政地理上是成立的。
+
+## 道路差距的六例归因
+
+rgeo 无路的 6 个点全部落在园区/机场/山区内部路：首都机场 T3、大兴机场（机场内部路 OSM 无名）、门头沟山区、十渡深山（县道覆盖差距）、西湖断桥（景区步行道）、奥森中心（命名口径不同，兼有同名 way 未合并的已知缺陷 P1#3 后半）。城区主干道、居住区、商圈、全国 CBD——OSM 覆盖充分的场景 24 个有路点全命中（21 完全 + 3 包含，包含匹配是主辅路命名粒度差，如"阜通西大街"对"阜通西大街辅路"）。
+
+结论的边界因此清楚：**道路差距是 OSM 数据边界，不是机制缺陷**。机制能修的（无名 POI 占据 top1——导入期过滤已落地；同名街道 way 合并——待做）与机制修不了的（图商专有的内部路数据）在报告里分开列，不混在一个"准确率"里。
+
+## 复现
+
+```bash
+bash scripts/build-dataset.sh              # 全国数据集一键重建（含 selftest）
+./scripts/go.sh run . &                    # 起服务
+python3 scripts/diff_amap.py               # 30 点 diff，markdown 报告落 data/diff/
+python3 scripts/diff_amap.py --points my.json --out r.md
+```
+
+`diff_amap.py` 仅标准库实现、显式绕过系统代理、GCJ02 转换与 Go 侧 `internal/coord` 同公式——diff 工具自身不允许引入第二套坐标口径。它对比的对象是高德的公开网页链路，结论用于回答 rgeo 能否替代产品里的 regeo 依赖，不是生产 SLA。下一步的信号源已经明确:真实点击流做评测集,校准第 5 章的四个参数--在那之前，“哪个更准”的结论只覆盖这 30 个点。

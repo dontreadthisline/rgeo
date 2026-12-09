@@ -1,0 +1,60 @@
+# 系统概览 {#sec-intro}
+
+::: {.callout-important title="本章问题"}
+一个反地理编码服务要回答"这里是哪里"，动手之前要先回答三个问题：空间关系以什么形态存在于数据库？行政区和 POI 为什么不用同一套索引？查不到任何东西时返回什么？本章交代系统的任务、规模，以及把后续七章串起来的三条设计立场。
+:::
+
+任务的定义很直接：**经纬度进，地名出**。输入 `(lng, lat)` 加一个坐标系声明（WGS84 或 GCJ02），输出 topN 落点候选——名称、类别、距离、是否在面内——加一条完整的行政链（国/省/市/区县）和一个置信度。落点可以是 POI、AOI、街道或门址；什么都没有时，返回坐标所在的行政区。
+
+量级是真实的。全国数据集：POI 864,081、门址 30,453、街道 1,556,063、AOI 132,077，写进召回表的行 2,174 万；DataV 三级行政区 3,237 个（34 省、363 市、2,840 区县），covering 映射 31.9 万行。库体积约 4.5 GB，跑在一台 16 GB 内存的笔记本上。后面与高德的对比结果都落在这套数据上。
+
+## 一次反查的流程
+
+从坐标到答案是一条单向流水线，在线七个步骤（①–⑦），离线一条管线：
+
+```{=html}
+<svg viewBox="0 0 700 170" style="display:block;max-width:660px;margin:10px auto 6px;" role="img" aria-label="rgeo 主流程">
+  <defs><marker id="ar1" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#0e6b5c"/></marker></defs>
+  <g fill="#eef4f2" stroke="#0e6b5c" stroke-width="1.4">
+    <rect x="26" y="42" width="120" height="46" rx="4"/><rect x="196" y="42" width="130" height="46" rx="4"/>
+    <rect x="376" y="42" width="120" height="46" rx="4"/><rect x="546" y="42" width="128" height="46" rx="4"/>
+  </g>
+  <g font-size="11" fill="#1c2b2d" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">
+    <text x="86" y="60">GCJ02/WGS84</text><text x="86" y="76" font-size="9" fill="#5f7072">① 归一 WGS84</text>
+    <text x="261" y="60">cover + 双向</text><text x="261" y="76" font-size="9" fill="#5f7072">② 召回 · B-tree 区间</text>
+    <text x="436" y="60">精筛</text><text x="436" y="76" font-size="9" fill="#5f7072">PIP / 投影 / 距离</text>
+    <text x="610" y="60">打分排序</text><text x="610" y="76" font-size="9" fill="#5f7072">⑤⑥ 兜底 · 置信度</text>
+  </g>
+  <g stroke="#0e6b5c" stroke-width="1.5" fill="none">
+    <path d="M146 65 H 190" marker-end="url(#ar1)"/><path d="M326 65 H 370" marker-end="url(#ar1)"/>
+    <path d="M496 65 H 540" marker-end="url(#ar1)"/>
+  </g>
+  <!-- admin 并行支路 -->
+  <g fill="#f6efe7" stroke="#c2410c" stroke-width="1.3">
+    <rect x="196" y="110" width="330" height="38" rx="4"/>
+  </g>
+  <text x="361" y="126" font-size="10.5" fill="#7c3a12" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">④ 行政链解析（与 ②③ 并行）：祖先查表 + PIP 精判</text>
+  <text x="361" y="140" font-size="9" fill="#a05a2c" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">与实体召回互不依赖</text>
+  <text x="350" y="164" font-size="11.5" fill="#5f7072" text-anchor="middle" font-family="'Kaiti SC','STKaiti',KaiTi,serif">召回与行政链两路并行——它们检索的是两套机制，互不依赖</text>
+</svg>
+```
+
+坐标先归一到 WGS84（GCJ02 是中国数据的现实，绕不开）；召回与行政链并行执行；召回命中的 id 批量取正排，在进程内做几何精筛（点算距离、面判 PIP、线做投影）；打分排序后若为空，行政链包装成 Named Place 虚拟实体兜底。全链路对数据库只发四条 SQL：一条召回区间、一条行政查表、一条正排批查、插值场景外加一条。
+
+离线侧是另一本书的篇幅：`osmium tags-filter` 预收缩、网格分片抽取、合并去重、分批 COPY（第 6 章）。在线服务不碰 PBF——Python 管线把 OSM 解析成 ndjson 中间格式，Go 导入器只认 ndjson。
+
+## 三条设计立场
+
+**字符串前缀当空间索引用**——S2 cellid 被压成四进制字符串：face 一位、每级两位二进制一位字符，leaf 定长 31 字符。父 cell 的 key 是子 cell key 的前缀，于是“cell 包含”等价于“key 前缀”，B-tree 的字典序就是空间序。空间索引不用 GiST、不用 R-tree，一列 `text COLLATE "C"` 加主键索引就是全部。
+
+**同一数据库的两套机制**——POI 体系与行政区体系在同一库里走两套检索机制。实体召回是前缀区间扫描，纯粹的字节序世界；行政区是 covering 查表给候选、进程内 PIP 做精判，几何是真值列（PostGIS geometry）但只用于离线校验。两套机制不共享一张索引，只共享连接池。
+
+**召回为空也有答案**——置信度 4/3/2/1 对应门址/POI·AOI/街道/行政区。召回为空时系统不报错：行政链把区县名包装成虚拟实体，置信度 1，答案永远是“某区”，不是 404。反编码和搜索的区别就在这里——搜索允许无结果，反编码不允许。
+
+## 工程约束
+
+约束本身是设计的一部分。在线是 Go 1.25（Goravel 框架管路由与命令，热路径 SQL 用 pgx 直连——召回查询的形态是"多区间 OR + 数组等值"，ORM 抽象装不下它，这是有意绕开）；S2 计算用 `golang/geo` 官方库，几何精筛（PIP、折线投影、等弧长采样）是自研的百行级实现。离线是 Python 3.12 + pyosmium + shapely，mypy strict 零错误。领域逻辑全部在 `internal/`，框架层只做薄适配。Go 侧测试覆盖 cellkey 编码、cover、PIP、投影、GCJ02 往返；Python 侧覆盖分类、模型与冒烟数据。
+
+## 能力边界
+
+没做的事写在这里。排序参数（W/τ/H/B）是设计初值，未经评测校准；cell 级结果缓存未做（架构文档里的 LRU 演进项）；AOI 密集区候选上限 200 粗截断，粗筛优化未做；街道未做同名 way 合并，一条"中关村大街"是几十个独立实体；门址插值模块完整实现但默认关闭——中国 OSM 的 `addr:housenumber` 覆盖近零，门址级精度在这套数据上不可达。这些取舍会在对应章节展开，与高德的差距（第 7 章）大半落在这些边界上。

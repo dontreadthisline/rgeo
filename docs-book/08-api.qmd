@@ -1,0 +1,45 @@
+# 接口参考 {#sec-api}
+
+::: {.callout-note title="契约优先"}
+本章是人读的摘要；命令与参数的最终口径以仓库 README 与 `config/rgeo.go` 为准。服务默认监听 `127.0.0.1:3000`，启动用 `./scripts/go.sh run .`（工具链隔离的说明见 README——本机 go 1.24 低于依赖要求，一切 go 操作走这个入口）。
+:::
+
+## 反查
+
+`GET /v1/reverse` —— 一次坐标到地名的完整反查。
+
+| 参数 | 取值 | 说明 |
+| ---- | ---- | ---- |
+| `lng` / `lat` | float，必填 | 输入坐标，越界（±180 / ±90）拒绝 |
+| `coord_type` | `wgs84`（默认）/ `gcj02` | 输入坐标系声明——GCJ02 在入口统一反偏转为 WGS84，这是外部契约，不做隐式猜测 |
+| `radius` | (0, 2000]，默认 100 | 查询半径（米），cover 层级与 padding 由它推导 |
+| `num` | (0, 50]，默认 10 | 返回条数 |
+
+响应 `data` 携带 `confidence`（4 门址 / 3 POI·AOI / 2 街道 / 1 行政兜底）、`admin_chain`（区县→市→省→国）与 `top[]`；每个候选含 `type`（poi/addr/aoi/street/admin）、`name`、`class`、`location`、`distance_m`（面内记 0 并置 `in_contour`）、`score`、`address`（POI 的 addr 标签或街道名）、`entity_id`。召回为空时 `top` 恰有一项：Named Place 虚拟实体，置信度 1。
+
+```bash
+curl "http://127.0.0.1:3000/v1/reverse?lng=116.375&lat=40.10"
+curl "http://127.0.0.1:3000/v1/reverse?lng=116.45&lat=40.00&coord_type=gcj02&radius=300"
+```
+
+`GET /healthz` —— `{"status": "OK"}`，探活用。
+
+## 错误约定
+
+| 状态码 | 语义 |
+| ---- | ---- |
+| 400 | 参数校验失败（坐标缺失/越界、coord_type 非法、radius/num 超限），`error` 逐条给出原因 |
+| 500 | 存储或查询错误（`storage unavailable` 等） |
+
+没有 404——反查的语义里不存在"无结果"，只有置信度 1 的行政兜底（第 5 章）。
+
+## artisan 命令
+
+| 命令 | 说明 |
+| ---- | ---- |
+| `rgeo:migrate` | 全量重建 schema（drop + create，含 PostGIS 扩展与全部 `COLLATE "C"` 列） |
+| `rgeo:import --dir <ndjson目录>` | 实体导入：leaf key / 80 m 采样 / covering 预计算 + 分批 COPY |
+| `rgeo:admin --file <geojson> [--gcj02]` | 行政区导入：GCJ02 归一 + L0–12 covering + rings/geometry 双列；`--gcj02` 默认 true，DataV 数据不用改 |
+| `rgeo:selftest` | 三个不变式（admin PIP vs PostGIS / AOI 内部点召回 / 街道 30 m 召回），合入新数据后必跑 |
+
+冒烟链路四步走通全部命令：`make-smoke-data` 产合成数据 → `rgeo:migrate` → `rgeo:import` + `rgeo:admin` → `rgeo:selftest` 全绿后起服务。离线管线的三个 CLI（`run-extract` / `fetch-admin-data` / `make-smoke-data`）在 `pipeline/` 下用 `uv run --project pipeline rgeo-pipeline <命令>` 调起——typer 驱动，依赖由 uv 锁定。

@@ -1,0 +1,28 @@
+project:
+  type: book
+  output-dir: book
+  resources: [resources, landing.html]
+
+book:
+  title: "坐标的归处"
+  subtitle: "rgeo — OSM + PostgreSQL + S2 反地理编码的设计推理"
+  description: "基于 OSM 与 DataV 行政边界的反地理编码设计之书：空间索引用字符串前缀、一个库两套机制、空结果走行政兜底。数据来自全国 OSM（86 万 POI / 2,174 万召回行），结论与高德 30 点对比。"
+  page-navigation: true
+  chapters:
+    - index.qmd
+    - 01-intro.qmd
+    - 02-cellkey.qmd
+    - 03-recall.qmd
+    - 04-admin.qmd
+    - 05-rank.qmd
+    - 06-pipeline.qmd
+    - 07-diff.qmd
+    - 08-api.qmd
+
+format:
+  indigo-atlas-html:
+    code-copy: true
+    include-in-header: [back-to-landing.html, theme-override.html]
+    html-math-method:
+      method: katex
+      url: "resources/libs/katex/"

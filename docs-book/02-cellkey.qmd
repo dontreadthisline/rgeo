@@ -1,0 +1,98 @@
+# 从球面到前缀 {#sec-cellkey}
+
+::: {.callout-important title="本章问题"}
+PostgreSQL 的 B-tree 只懂字节序，不懂球面。经纬度、cell 层级、空间包含，怎么被压进一列 `text`，让一次排序就承担空间索引的全部职责？collation 在哪里埋伏？区间的排他上界怎么算？
+:::
+
+先看这列 text 长什么样。一个坐标 `(116.375, 40.10)` 的 leaf key 是 31 个字符：`2` 后面跟 30 位四进制字符。它不是哈希、不是编码技巧，是 S2 cell 的路径——从球面到字符串，中间只有两步映射。
+
+## 从球面到四进制
+
+S2 把地球罩在立方体上，六个面编号 0–5；每个面递归四分，level $L$ 的 cell 平均边长每升一级减半（level 30 约 1 厘米，level 17 约 100 米，level 12 约 3.2 公里）。cellid 是 64 位整数：3 位 face + 60 位路径 + 1 位反转标记。本系统把它改写成字符串：
+
+$$
+\text{key}(c) \;=\; \underbrace{f}_{\text{face，1 字符}} \,\|\, \underbrace{d_1 d_2 \cdots d_L}_{\text{每级 2 bit 一字符}}, \quad d_i \in \{0,1,2,3\}, \quad \text{len} = 1 + L
+$$
+
+`CellKey` 的实现是一位移位取两位：`b[i] = '0' + (id >> (61-2*i)) & 3`。leaf（level 30）定长 31 字符，level 12 的 key 是 13 字符。解析是它的逆运算，`ParseKey` 校验每一位后重装出 `s2.CellID`。
+
+这个改写换来一条决定性的性质：
+
+$$
+p \sqsubseteq k \;\iff\; \text{cell}(p) \supseteq \text{cell}(k)
+$$
+
+**父 cell 的 key 是子 cell key 的前缀，且仅当如此。**字符串前缀与空间包含完全等价。下图中 cell `2` 递归细分到 `2132`，右侧的字符串同步生长——空间上的每一步细分，就是字符串末尾添一位：
+
+```{=html}
+<svg viewBox="0 0 700 250" style="display:block;max-width:660px;margin:10px auto 6px;" role="img" aria-label="cell 空间细分与 key 前缀生长的对应">
+  <defs><marker id="ar3" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#c2410c"/></marker></defs>
+  <!-- 左：空间细分 -->
+  <g stroke="#0e6b5c" fill="none" stroke-width="1.4">
+    <rect x="40" y="30" width="190" height="190"/>
+    <rect x="40" y="30" width="95" height="95" stroke-width="1.8"/>
+    <rect x="87.5" y="30" width="47.5" height="47.5" stroke-width="2.2" stroke="#c2410c"/>
+    <rect x="87.5" y="30" width="23.75" height="23.75" stroke-width="2.6" stroke="#c2410c" fill="rgba(194,65,12,.10)"/>
+  </g>
+  <g font-family="ui-monospace,Menlo,monospace" font-size="11" fill="#5f7072">
+    <text x="135" y="118">2</text><text x="112" y="76" fill="#0e6b5c">21</text>
+    <text x="100" y="48" fill="#c2410c">213</text><text x="93" y="34" font-size="9" fill="#c2410c">2132…</text>
+  </g>
+  <!-- 右：字符串生长 -->
+  <g font-family="ui-monospace,Menlo,monospace" font-size="13" fill="#1c2b2d">
+    <text x="330" y="55">"2"          <tspan fill="#9aa8a9" font-size="10"> face</tspan></text>
+    <text x="330" y="95">"21"         <tspan fill="#9aa8a9" font-size="10"> level 1</tspan></text>
+    <text x="330" y="135">"213"        <tspan fill="#9aa8a9" font-size="10"> level 2</tspan></text>
+    <text x="330" y="175">"2132…"      <tspan fill="#9aa8a9" font-size="10"> leaf = 31 字符</tspan></text>
+  </g>
+  <g stroke="#9aa8a9" stroke-width="1" stroke-dasharray="3 3">
+    <line x1="240" y1="70" x2="320" y2="50"/><line x1="240" y1="100" x2="320" y2="90"/>
+    <line x1="240" y1="130" x2="320" y2="130"/><line x1="240" y1="160" x2="320" y2="170"/>
+  </g>
+  <text x="350" y="225" font-size="11.5" fill="#5f7072" font-family="'Kaiti SC','STKaiti',KaiTi,serif">每细分一次，key 末尾添一位——空间包含从此可以只看字符串</text>
+</svg>
+```
+
+S2 的 cellid 本身按 Hilbert 曲线排序，同子树的 key 在整数序上连续。改写成字符不改这一点：**一个 cell 的全部后代 key，在字典序上是一段连续区间**。区间扫描即子树扫描——这是第 3 章召回的根基。
+
+## 为什么不用空间索引
+
+PostGIS 已经装在库里（第 4 章的行政区用它的 geometry 做真值），GiST 索引现成可用。召回链路仍然不走它，理由要摆清楚：
+
+| 方案 | 做法 | 代价 |
+| ---- | ---- | ---- |
+| PostGIS GiST | 实体存 geometry，`ST_DWithin` 半径查询 | 每个候选一次几何函数调用；在线链路被拉进 PostGIS 的版本与扩展生态 |
+| 内存 R-tree | 服务进程建树 | 全国 2,174 万召回行全量进内存；进程重启重建 |
+| B-tree 前缀 | cellkey text 列 + 主键 | 一列 text；查询形态是区间与等值，PG 原生最优路径 |
+
+决定性的不是“哪个更快”，而是查询形态。召回要的是：**若干 cell 子树的并集，外加若干精确 cell 命中，一次往返**——`(cellkey >= $1 AND cellkey < $2) OR … OR cellkey = ANY($keys)`。这是 B-tree 的原生语言；GiST 的 `ST_DWithin` 每次调用是一次几何相交判定，且没有“子树”概念可复用。在这个系统里，空间索引就是一次排序，PostGIS 只用于离线校验。
+
+代价是两个字节序陷阱，都来自 PostgreSQL 的 text 实现——设计评审把它们列为 P0-4，因为任何一个都能让"字典序即空间序"的前提当场失效。
+
+## 两个字节序陷阱
+
+**collation。**text 的 B-tree 序受库 collation 支配，ICU 或本地化 collation 并不保证字节序。同一个 key 在 `en_US.UTF-8` 与 `C` collation 下可能排进不同位置——前缀区间从此漏扫。修法是一列定义：`cellkey text COLLATE "C"`。所有三张含 cellkey 的表（`recall_entity`、`admin_cell`）一律如此。
+
+**区间上界。**前缀区间 `[p, ?)` 需要排他上界。直觉写法 `p || '\xff'` 在 UTF-8 数据库非法（`0xFF` 不是合法 UTF-8 字节序列），SQL 直接报错。修法是应用端算出"下一个 key"——四进制进位，十行代码：
+
+```go
+func NextKey(key string) string {
+    b := []byte(key)
+    for i := len(b) - 1; i > 0; i-- {
+        if b[i] < '3' { b[i]++; return string(b) }
+        b[i] = '0'               // 进位
+    }
+    b[0]++                        // face 溢出：'5'→'6' 仍大于一切合法 key
+    return string(b)
+}
+```
+
+从末位起找第一个非 `'3'` 的字符加一，途中的 `'3'` 归零；全 `'3'` 时 face 字符加一——得到的串大于所有以 key 为前缀的合法 key，区间完备且闭开语义干净。`NextKey` 与 `AncestorKeys`（取全部祖先前缀，供第 3、4 章的精确匹配）合起来构成 key 体系的查询原语。
+
+## cover：半径换层级
+
+查询侧拿到的是半径（米），不是 level。换算规则一行：$L = 16 - \lfloor \log_2(r/100) \rfloor$，夹在 $[12, 17]$——100 米映射 level 17，200 米 16，400 米 15，3.2 公里 12。然后交给 S2 `RegionCoverer`：以查询点为心的球面圆（`s2.Cap`），`MinLevel = L-2`、`MaxLevel = L`、`MaxCells = 8`，产出一到八个 cell，每个 cell 的 key 就是一个扫描前缀。
+
+cover 是**超集**：格子罩圆必然罩到圆外的地方，多召回的候选交给精筛剔除（点算 Haversine、面判 PIP、线做投影）。用超集换简单是刻意的——精确的"圆形 range 查询"在 B-tree 世界里不存在，也不需要存在。
+
+cover、key、进位至此齐备。剩下的疑问是入库侧：点、线、面三种几何怎么变成行——这是下一章的入口。

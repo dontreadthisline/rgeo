@@ -1,0 +1,89 @@
+# 前缀区间的召回 {#sec-recall}
+
+::: {.callout-important title="本章问题"}
+点、折线、多边形三种几何，怎么落进同一张三列的表，被同一条 SQL 召回？区间扫描能扫到一个 cell 的全部后代，但扫不到它的祖先——大 AOI 内部的查询点为什么曾经漏召回，怎么堵上？街道以 80 米间距采样，采样点凭什么敢代表整条路？
+:::
+
+召回表 `recall_entity` 只有三列：`cellkey`、`entity_id`、`etype`，主键三元组。一个实体占多少行，取决于它的几何：
+
+| 几何 | 入库形态 | 行数 | key 粒度 |
+| ---- | ---- | ---- | ---- |
+| POI / 门址（点） | 一个 leaf key | 1 行 | 31 字符（level 30） |
+| 街道（折线） | 沿线每 80 米采样，每点一个 leaf key | 数十–数百行 | 31 字符 |
+| AOI（多边形） | 外包框 covering，每格一行 | 数–数十行 | 8–15 字符（level 8–15 混合） |
+
+行式表达的一个实体对应同前缀多行：写一行 `INSERT`，删一行 `DELETE`，没有读改写，没有值列表拼接。全国 2,174 万行全部是这种三元组的重复。点存最细的 leaf 天经地义；线和面需要解释——街道用**等弧长采样**把连续几何离散成点集（局部平面投影、每隔 spacing 米取点、映射回经纬度，`SamplePolyline` 首尾点必保留）；AOI 用**covering**把面变成格子的集合（`RectCoveringKeys` 对外包框做 RegionCoverer，`MaxLevel 15`、`MaxCells 16`——外包框而非多边形本体，免环向性处理，是严格超集）。
+
+入库 level 不统一（leaf 是 30，AOI covering 是 8–15），正是评审发现 P0-1 的地方。
+
+## P0-1：区间扫不到祖先
+
+区间扫描 `[p, NextKey(p))` 命中什么？等于 p 的 key，以及以 p 为前缀的 key——**p 的后代，全部比 p 细**。S2 的 cell 性质是：任意两个 cell 要么嵌套、要么不相交。于是 AOI 的入库 cell $k$（粗，level ≤ 15）与查询 cover 前缀 $p$（细，level 15–17）相遇只有两种结局：
+
+$$
+k \cap p \neq \emptyset \;\Rightarrow\; k \subseteq p \;\;(\text{区间可扫}) \quad \text{或} \quad k \supseteq p \;\;(\text{区间永远扫不到})
+$$
+
+后者正是主场景：查询点落在大公园正中，该处的 covering cell 是 level 12–13 的粗格，$k$ 是 $p$ 的**祖先**——字典序上 $k < p$，区间从 $p$ 起扫，够不着它。点在 AOI 边界附近反而能召回（边界处 covering 细），最该命中 `in_contour` 的中心点恰恰漏掉。
+
+修法是查询侧做**双向 level 解析**，对每个 cover 前缀 p：
+
+1. **后代**：区间扫 `[p, geo.NextKey(p))`——命中 leaf 形态的点与采样点；
+2. **祖先**：对 p 的全部祖先前缀（`AncestorKeys`，level 0 起）做精确匹配——命中粗粒度的 AOI covering cell。
+
+完备性就是上面那个二选一：两条路径合起来，嵌叠的每种方向都有出口。祖先 key 去重后并入 `= ANY($keys)`，全部并进同一条 SQL：
+
+```sql
+SELECT cellkey, entity_id, etype FROM recall_entity
+WHERE (cellkey >= $1 AND cellkey < $2)
+   OR (cellkey >= $3 AND cellkey < $4)
+   OR cellkey = ANY($keys)          -- 祖先精确匹配（P0-1）
+```
+
+祖先链不必走到 level 0：AOI covering 最粗入库 level 是 8（`aoi_min_stored_level`），再粗的祖先是空查，截掉。行政区走独立的查表链路（第 4 章），不占这条 SQL。
+
+```{=html}
+<svg viewBox="0 0 700 260" style="display:block;max-width:660px;margin:10px auto 6px;" role="img" aria-label="双向 level 解析：后代区间 + 祖先等值">
+  <!-- 空间视角：大 AOI 粗格 + 查询圆 + cover 细格 -->
+  <g stroke="#c2410c" fill="rgba(194,65,12,.06)" stroke-width="1.3" stroke-dasharray="5 3">
+    <rect x="40" y="30" width="180" height="180"/>
+  </g>
+  <text x="130" y="22" font-size="10.5" fill="#c2410c" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">AOI covering 粗格 k（level 12）</text>
+  <g stroke="#0e6b5c" fill="rgba(14,107,92,.08)" stroke-width="1.5">
+    <rect x="70" y="60" width="55" height="55"/><rect x="125" y="60" width="55" height="55"/>
+    <rect x="70" y="115" width="55" height="55"/><rect x="125" y="115" width="55" height="55"/>
+  </g>
+  <circle cx="152" cy="142" r="34" fill="none" stroke="#1c2b2d" stroke-width="1.4"/>
+  <circle cx="152" cy="142" r="2.8" fill="#1c2b2d"/>
+  <g fill="#0e6b5c"><circle cx="88" cy="76" r="3"/><circle cx="160" cy="98" r="3"/></g>
+  <text x="152" y="188" font-size="10" fill="#5f7072" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">查询圆 + cover 细格（level 16）</text>
+  <!-- 右：key 字典序轴 -->
+  <g font-family="ui-monospace,Menlo,monospace" font-size="12" fill="#1c2b2d">
+    <text x="330" y="70" fill="#c2410c">"213"      <tspan font-size="9.5" fill="#a05a2c"> k：p 的祖先 → 等值命中</tspan></text>
+    <text x="330" y="120" fill="#0e6b5c">"213201…"  <tspan font-size="9.5" fill="#5f7072"> p：区间下界</tspan></text>
+    <text x="330" y="150" fill="#9aa8a9">"213202…" "213203…"<tspan font-size="9.5"> → 后代 leaf，区间内</tspan></text>
+    <text x="330" y="180" fill="#0e6b5c">"213210"   <tspan font-size="9.5" fill="#5f7072"> NextKey(p)：排他上界</tspan></text>
+  </g>
+  <g stroke="#0e6b5c" stroke-width="3" opacity=".5"><line x1="325" y1="125" x2="475" y2="125"/></g>
+  <g stroke="#c2410c" stroke-width="2.4" opacity=".6"><line x1="325" y1="66" x2="325" y2="78"/></g>
+  <text x="350" y="245" font-size="11.5" fill="#5f7072" font-family="'Kaiti SC','STKaiti',KaiTi,serif">k ⊇ p（祖先后代倒挂）与 k ⊆ p（区间可扫）——双向解析把两种嵌叠都收进一条 SQL</text>
+</svg>
+```
+
+## P0-3：采样点的漏召风险
+
+街道存的是采样点，不是折线本身。距街道 $\le r$ 的查询点，投影点距它至多 $r$，但**最近采样点沿街可以再走半个间距**——采样间距 80 米时最远 $r + 40$（保守按 $r + 80$ 计）。cover 罩的是 $r$，采样点在罩外，街道不召回。半径越小（小半径查询用 level 16–17 细格）漏得越多，而街道是中国 OSM 门址近零后的回退链主力输出——缺口正好打在主场景上。
+
+修法一行：cover 半径加 padding，`CoverPrefixes(q, r + streetSampleSpacing, …)`。$d(q, \text{street}) \le r$ 蕴含必有采样点距 $q$ 不超过 $r + 80$，落在罩内，完备。间距是导入期与查询期共享的契约参数（配置同源），一边改了另一边不改，完备性当场破产——这是这套设计里少数两期耦合的点。
+
+## 精筛：剔除超集
+
+cover 是超集、covering 是超集、padding 也是超集，三层超集多召回来的候选，在进程内用几何计算剔除：
+
+- **点**（POI/门址）：Haversine 球面距离，$d > r$ 剔除；
+- **AOI**：even-odd 射线法 PIP 判内外——在内则 $d = 0$ 并记 `in_contour`，在外算到边界折线的距离，$d > r$ 剔除；
+- **街道**：点到折线投影（弧长参数化，输出距离与参数 $t$），$d > r$ 剔除。
+
+AOI 密集区候选可达数百，现状的防护是排序后按距离截断到 200（`max_candidates`）——粗筛（cell 级距离下界先行淘汰）是评审标注的未做项，代价是正排拉取与几何计算的冗余。正排详情按 id 批量取（`WHERE id = ANY($1)`），一次往返——候选去重后按 etype 分桶，POI 与门址共用 `poi` 表，街道与 AOI 各一张。
+
+到这里，"坐标附近有什么"有了完备的候选集。但反编码的另一半——"这里属于哪个区"——用的是另一套机制，从头到尾不碰这张表。

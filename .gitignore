@@ -1,0 +1,10 @@
+bin/
+data/
+.env
+pipeline/.venv/
+pipeline/uv.lock
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+docs-book/book/

@@ -1,0 +1,65 @@
+# 打分与兜底 {#sec-rank}
+
+::: {.callout-important title="本章问题"}
+召回给出的是"附近有什么"的候选集，反编码要的是"这里最像哪里"的唯一排序。没有训练数据时，排序从哪来？召回为空时返回什么？门址插值这种数据覆盖近零的模块，为什么还要完整实现？
+:::
+
+候选集里混着四类实体：30 米外的门址点、面内的大学、投影距离 12 米的街道、几公里外的大公园。排序用一条规则公式，冷启动阶段替代机器学习——没有训练数据，规则就是全部的先验：
+
+$$
+s \;=\; \underbrace{W(\text{class})}_{\text{链位先验}} \cdot \underbrace{e^{-d/\tau(\text{class})}}_{\text{距离衰减}} \cdot \underbrace{(1 + 0.3\ln(1 + I))}_{\text{热度乘子}} \cdot \underbrace{B}_{\text{AOI 内面乘子}}
+$$
+
+| 参数 | 门址 | POI | AOI | 街道 | 行政兜底 |
+| ---- | ---- | ---- | ---- | ---- | ---- |
+| $W$ | 1.00 | 0.85 | 0.80 | 0.60 | 0.30 |
+| $\tau$（米） | 60 | 60 | 150 | 100 | 1000 |
+
+$W$ 编码的是回退链的位次——门址是终极精度，权重满格；$\tau$ 是容错尺度——面状实体容忍更远，街道居中；$B$ 在查询点落入 AOI 轮廓时取 2.5 且 $d$ 记 0。热度 $I$ 在导入期离线算好：类别基础分（医院、机场 3.0；餐馆 1.5；默认 0.5）加 2×wikipedia/wikidata、1×name、0.5×标签数——无行为数据时，标签的完备度就是热度的代理。
+
+这些数字是设计初值，未经评测校准——这是这套公式当前的局限。评审 P1#1 同时指出一处显式矛盾:$B = 2.5$ 使面内 AOI 基准分达 $0.8 \times 2.5 = 2.0$,压过门址上限 1.0,与"门址优先"的链序冲突。现行实现保留了这个参数,置信度表(下文)把 POI 与 AOI 并列为 3--**面内大 AOI 压过远处精确门址是当前的真实语义**,不是失误;等评测集到位,这个决策要么改参数要么写进契约。中国数据上门址近零,矛盾实际很少被触发。
+
+## 置信度：把精度降级变成输出语义
+
+排序定出 top1 后，置信度是它类型的一维投影：
+
+| level | 触发 | 含义 |
+| ---- | ---- | ---- |
+| 4 | top1 门址且 $d < 30$ m | 门址级 |
+| 3 | top1 为 POI 或 AOI | 兴趣点/面级 |
+| 2 | top1 为街道 | 街道级 |
+| 1 | 召回全空，行政兜底 | 行政区级 |
+
+```{=html}
+<svg viewBox="0 0 700 170" style="display:block;max-width:660px;margin:10px auto 6px;" role="img" aria-label="置信度阶梯：从门址到行政兜底">
+  <g stroke="#0e6b5c" stroke-width="1.6" fill="rgba(14,107,92,.08)">
+    <path d="M60 130 L60 100 L200 100 L200 70 L340 70 L340 40 L480 40 L480 14 L560 14"/>
+  </g>
+  <g fill="#c2410c"><circle cx="560" cy="14" r="5"/></g>
+  <g font-size="12" fill="#1c2b2d" font-family="'Kaiti SC','STKaiti',KaiTi,serif" text-anchor="middle">
+    <text x="110" y="92">行政兜底</text><text x="250" y="62">街道</text><text x="390" y="32">POI / AOI</text>
+    <text x="520" y="38" fill="#c2410c">门址</text>
+  </g>
+  <g font-size="10" fill="#5f7072" font-family="ui-monospace,Menlo,monospace" text-anchor="middle">
+    <text x="110" y="112">confidence 1 · Named Place</text><text x="250" y="82">confidence 2</text>
+    <text x="390" y="52">confidence 3</text><text x="520" y="56">confidence 4 · d&lt;30m</text>
+  </g>
+  <text x="340" y="155" font-size="11.5" fill="#5f7072" text-anchor="middle" font-family="'Kaiti SC','STKaiti',KaiTi,serif">每一级都少一些精度、多一些确定性——最底层也总有结果</text>
+</svg>
+```
+
+阶梯的底层是行政兜底：召回全空时，行政链包装成 Named Place 虚拟实体--id 是 `"ADM:"` 加 level 12 cellkey(本体系内的可复现定位键),name 取链上最深一级区名,坐标就是查询点,`class=administrative`,置信度 1。荒野坐标得到的答案不是错误,是"门头沟区"。这条兜底与行政链共用第 4 章的机制,两模块之间没有新的检索成本。
+
+两处数据治理在导入期先行过滤排序的无效输入：无名 POI 直接不入库（实测曾占据 top1 的是国贸某无名 aeroway 实体）；无名门址用 `street + housenumber` 合成显示名，合成不出则跳过；街道本来就要求有 name(评审 P1#3,第 6 章的抽取侧约束)。
+
+## 门址插值：为不存在的数据保留的模块
+
+`addr:interpolation` 是 OSM 的门牌推算机制：一条 way 两端锚点各带门牌号，中间按奇偶线性分布。在线侧只做一件事——街道候选进榜后，查它关联的插值段，把查询点投影到段上：
+
+$$
+\text{num} \;=\; \text{start} + t_s \cdot (\text{end} - \text{start}), \quad t_s = \text{弧长参数}
+$$
+
+按 parity（奇/偶）取整，合成虚拟门址候选（负 id 与真实门址点区分），按门址满权重参与统一排序。投影用**弧长参数化**而非顶点均匀参数——评审 P2#5 指出，折线弯曲处顶点参数会系统性偏移门牌反解，弧长参数是几何上的正确口径。
+
+模块默认关闭（`enable_interp: false`）。理由是一个数据事实：中国 OSM 的门址标签覆盖近零——中国的门址体系在图商手里，不在 OSM 里。全国数据集实测门址点 3 万、插值段数千，对 86 万 POI 的量级而言是噪声。保留完整实现（表结构、投影、奇偶取整、虚拟实体合成）是给未来接入图商门址数据留的槽位——模块打开是一行配置，不是一次重构。

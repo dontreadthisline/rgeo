@@ -1,0 +1,43 @@
+# 关于这本书 {#sec-about .unnumbered}
+
+这是一本反地理编码系统的设计记录，对象是 rgeo——一串经纬度进、一组地名出的全部链路，Go 在线、Python 离线、PostgreSQL 居中。全书只围绕一个问题：
+
+> **给一个坐标，找到它该被叫作什么。**
+
+输入是任意坐标：CBD 楼下、荒野、机场跑道正中、深山无名处。输出是一个结构化答案——最可能的落点实体（POI / AOI / 街道 / 门址）、完整的行政链、一个 4 到 1 的置信度。地理编码把名字换成坐标，这本书讲的是怎么换回来。
+
+数据不是合成的：全国 OSM（86.4 万 POI、155.6 万街道、13.2 万 AOI、2,174 万召回行）加 DataV 三级行政边界（3,237 个行政区），结论与高德网页版做了 30 个代表性点的对比--区县一致率 30/30,差距在哪里、为什么,第 7 章逐点交代。设计文档评审出的四个 P0 缺陷(AOI 大面漏召回、行政祖先链断裂、街道采样漏召回、collation 前提不成立)全部修复并写进了自检命令,修的过程本身就是三章的内容。
+
+## 三条主线
+
+**字符串前缀当空间索引用**——S2 把球面四分递归压成四进制字符串，父 cell 的 key 是子 cell key 的前缀。空间包含从此是字符串前缀，B-tree 字典序就是空间序：空间索引变成一次排序，PostGIS 不出现在在线链路上。
+
+**同一数据库的两套机制**——一台 PostgreSQL 跑两套检索：实体体系纯 B-tree（cellkey 区间扫描召回），行政区体系 covering 查表 + 进程内几何精判（rings jsonb 在线、PostGIS geometry 只做离线真值校验）。承认一种索引打不下两类问题。
+
+**召回为空也有答案**——反编码的输出不是“最近的 POI”，是一条精度递减的链：门址、POI/AOI、街道、行政区。召回全空不是错误——行政链把自己包装成答案，置信度 1。从 4 到 1，用精度换确定性，永远有结果可以返回。
+
+## 全书结构：一条路线
+
+```{=html}
+<svg viewBox="0 0 720 110" style="display:block;max-width:680px;margin:18px auto 8px;" role="img" aria-label="全书章节路线">
+  <path d="M40 55 H 680" stroke="#0e6b5c" stroke-width="1.6" stroke-dasharray="2 6" fill="none"/>
+  <g fill="#0e6b5c">
+    <circle cx="40" cy="55" r="4.5"/><circle cx="150" cy="55" r="4.5"/><circle cx="260" cy="55" r="4.5"/>
+    <circle cx="370" cy="55" r="4.5"/><circle cx="480" cy="55" r="4.5"/><circle cx="590" cy="55" r="4.5"/>
+    <circle cx="665" cy="55" r="6" fill="#c2410c"/>
+  </g>
+  <g font-size="11" fill="#5f7072" font-family="ui-monospace,Menlo,monospace" text-anchor="middle">
+    <text x="40" y="30">缘起</text><text x="150" y="30">cellkey</text><text x="260" y="30">召回</text>
+    <text x="370" y="30">行政区</text><text x="480" y="30">排序兜底</text><text x="590" y="30">数据管线</text>
+    <text x="665" y="30" fill="#c2410c">对比·接口</text>
+  </g>
+  <g font-size="12.5" fill="#1c2b2d" font-family="'Kaiti SC','STKaiti',KaiTi,serif" text-anchor="middle">
+    <text x="95" y="90">问题与立场</text><text x="315" y="90">四个核心机制</text><text x="560" y="90">数据·验证·边界</text>
+  </g>
+  <path d="M95 80 V 70 M315 80 V 70 M560 80 V 70" stroke="#9aa8a9" stroke-width="1"/>
+</svg>
+```
+
+第 1 章交代系统要解的问题、三条设计立场与能力边界；第 2–5 章是四个核心机制（cellkey 编码、双向召回、行政区独立体系、打分与回退）；第 6–8 章是数据与验证（离线管线、与高德的对比、接口参考)。每个设计承诺都有对应的数字或自检,包括没兑现的那几条--排序参数至今是设计文档拍出来的初值,等真实点击流校准。
+
+阅读前提：你写过带数据库的服务，想看清每个决定的来处。书中只摘核心片段与关键数字，设计全文在仓库外层 `docs/rgeo-prototype-design.md`，评审缺陷清单在同目录 `rgeo-prototype-design-review.md`，与高德的逐点明细在 `rgeo-amap-diff-report.md`。

@@ -1,0 +1,79 @@
+# 两套检索机制 {#sec-admin}
+
+::: {.callout-important title="本章问题"}
+行政区和 POI 同在一个库里，为什么前者拒绝走 cellkey 召回？DataV 的边界是 GCJ02、缺国家级、直辖市有合成的“市辖区”层，这些数据问题怎么在导入期处理？查表命中只是候选，缝隙与重叠边界上，一个点落在两个区县怎么办？
+:::
+
+行政区召回在语义上和 POI 是一个问题(坐标 → 命中的面),在机制上是另一个问题。POI 召回要的是"附近全部候选,宁可多不可漏";行政判定要的是"**恰好一个**答案,漏一个级别链就残缺"。前者用超集加精筛；后者用查表给候选、PIP 定唯一——covering 命中只是候选，几何判定才是最终依据。
+
+两套机制同在一个 PostgreSQL 里，各自用各自的索引：
+
+| | 实体体系 | 行政体系 |
+| ---- | ---- | ---- |
+| 在线检索 | `recall_entity` 前缀区间 + 等值 | `admin_cell` 纯等值（`WHERE cellkey = ANY($31keys)`） |
+| 精判 | 进程内几何（距离/PIP/投影） | 进程内 PIP + 面积最小原则 |
+| 几何存储 | jsonb（正排详情） | `rings jsonb`（在线）+ `geometry(MultiPolygon, 4326)`（离线真值） |
+| 索引 | B-tree（`COLLATE "C"`） | B-tree 主键；GiST 只装不在线用 |
+
+PostGIS 扩展因此必装，但只承担离线角色：导入期几何校验、selftest 的 ST_Contains 真值校验。在线链路一行 SQL 都不发给它——这是评审 P2#4“纯 B-tree 表述不成立”的正面解法：装扩展、在线不用 GiST,表述改成什么就是什么。
+
+## P0-2：祖先链必须走全程
+
+设计文档的原始方案是 `admin_cell.cellkey` 定长 level 12、在线只查 level 30..12。三处参数互相矛盾（定长 L12、`MaxCells: 200`、每区"几十到几百行"不能同时成立），而真正的缺陷在覆盖范围：`RegionCoverer{MaxLevel: 12, MaxCells: 200}` 输出**混合 level**——省级行政区的腹地 cell 会粗到 level 4–8（MaxCells 逼着用粗格），这些 key 落在"只查 12 以上"的盲区里。查询点在大省腹地，祖先链在 12 以下查不到任何 key，省级候选直接丢失，链组装残缺。
+
+修法把在线循环拉满：**level 0..30 全程 31 个祖先 key**，去重后合并成一条 `= ANY($31keys)` 等值查询。covering 参数从此自由——混合 level 无害，`MaxCells: 200` 真正起作用（覆盖精度与行数的平衡点），粗格照收。顺带消掉原方案逐层循环的最多 19 次往返。落库数字：3,237 个行政区，covering 共 31.9 万行，导入 8 秒。
+
+```{=html}
+<svg viewBox="0 0 700 240" style="display:block;max-width:660px;margin:10px auto 6px;" role="img" aria-label="行政链解析：祖先查表 + 分级 PIP + 链组装">
+  <!-- 祖先链轴 -->
+  <path d="M50 60 H 640" stroke="#9aa8a9" stroke-width="1" stroke-dasharray="3 4"/>
+  <g fill="#5f7072">
+    <circle cx="50" cy="60" r="2"/><circle cx="110" cy="60" r="2"/><circle cx="170" cy="60" r="2"/>
+    <circle cx="230" cy="60" r="2"/><circle cx="290" cy="60" r="2"/><circle cx="350" cy="60" r="2"/>
+    <circle cx="410" cy="60" r="2"/><circle cx="470" cy="60" r="2"/><circle cx="530" cy="60" r="2"/>
+    <circle cx="640" cy="60" r="4" fill="#c2410c"/>
+  </g>
+  <g font-size="9.5" fill="#5f7072" font-family="ui-monospace,Menlo,monospace" text-anchor="middle">
+    <text x="50" y="42">L0</text><text x="290" y="42">L8</text><text x="470" y="42">L16</text><text x="640" y="42">L30 leaf</text>
+  </g>
+  <circle cx="170" cy="60" r="5" fill="none" stroke="#0e6b5c" stroke-width="1.8"/>
+  <circle cx="290" cy="60" r="5" fill="none" stroke="#0e6b5c" stroke-width="1.8"/>
+  <text x="230" y="88" font-size="10.5" fill="#0e6b5c" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">粗格命中省级候选（L4–8）· 区县候选（L9–12）</text>
+  <text x="345" y="118" font-size="10" fill="#5f7072" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">31 个祖先 key → cellkey = ANY($1) 一条 SQL</text>
+  <!-- 分级 PIP -->
+  <g stroke="#0e6b5c" stroke-width="1.5" fill="none">
+    <path d="M50 170 H 620" marker-end="url(#ar4)"/>
+  </g>
+  <defs><marker id="ar4" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#0e6b5c"/></marker></defs>
+  <g font-size="11.5" fill="#1c2b2d" font-family="'Kaiti SC','STKaiti',KaiTi,serif" text-anchor="middle">
+    <text x="150" y="162">区县级 PIP</text><text x="340" y="162">市级 PIP</text><text x="530" y="162">省级 PIP</text>
+  </g>
+  <g font-size="10" fill="#5f7072" font-family="ui-monospace,Menlo,monospace" text-anchor="middle">
+    <text x="150" y="178">取面积最小命中</text><text x="340" y="178">零命中→向上兜底</text><text x="530" y="178">（3 → 2 → 1 分组）</text>
+  </g>
+  <text x="345" y="215" font-size="11.5" fill="#5f7072" text-anchor="middle" font-family="'Kaiti SC','STKaiti',KaiTi,serif">链尾固定补"中国"（DataV 无国家级，进程内常量）——链的长度不靠数据凑</text>
+</svg>
+```
+
+## 命中之后的精确判定
+
+查表命中的候选按 `admin_level` 3/2/1（区县/市/省）分组，每组做进程内 PIP。边界数据的实际问题有两处，各配一条规则：
+
+- **同级多命中**（相邻区县边界重叠、飞地）：取**面积最小**的命中者——最细粒度优先，缝隙容错的同时保证归属稳定；
+- **同级零命中**（边界 gap）：该级空过，向上兜底——链上少一级好过错一级。
+
+链组装是区县 → 市 → 省 → 国家。国家不在 DataV 里（三级行政无国家级），进程内常量 `100000 中国` 补位——一个不依赖数据源完整性的决定。直辖市另有一条特判：北京/天津/上海/重庆的省级码（11/12/31/50）直接跳过 DataV 合成的"市辖区"市级层，否则链会输出"北京市市辖区东城区"这种没人这么说的话。
+
+行政区数据量小（数千条），全部 rings 进程内常驻：惰性加载 + 启动 `Preload` 预热，查询期 PIP 零数据库往返。行政判定这条链的在线成本就是一条 `= ANY` 查表加内存几何。
+
+## DataV 的数据问题在导入期处理
+
+行政区数据源选 DataV.GeoJSON（全国三级、含 GB/T 2260 区划码），质量优于 OSM 中国边界与 GADM。id 直接用区划码——与国内业务惯例对齐，行政链天然可联。三类问题在导入期 (`rgeo:admin`) 一次处理:
+
+1. **GCJ02**：DataV 边界是火星坐标。`--gcj02` 默认开启，导入期统一转 WGS84（Krasovsky 椭球偏移公式，迭代 6 次解逆，误差 $< 10^{-6}$ 度）——与在线入口共用 `internal/coord` 同一实现，两处转换不会各走各的口径；
+2. **非数字 adcode**：九段线特征的 adcode 是 `"100000_JD"` 之类的字符串，`flexInt64` 兼容解析后按 invalid 跳过；
+3. **parent 字段双形态**：整数与 `{"adcode": x}` 对象两种格式，统一解出父码。
+
+在线链路因此永远面对干净的 WGS84 世界。这套“导入期清洗、查询期零脏”的分工，与实体的 ndjson 中间层是同一个思路：数据问题不出管线。
+
+对比的数字在第 7 章：全国 3,237 个行政区、每区 2 个内部采样点共 6,474 例，进程内 PIP 与 PostGIS `ST_Contains` **零不一致**——这是本章机制唯一的外部真值校验，也是 `rgeo:selftest` 的第一不变式。

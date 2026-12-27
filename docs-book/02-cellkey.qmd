@@ -1,95 +1,106 @@
-# 把一个格子写进索引 {#sec-cellkey}
+# S2 编码与双向检索 {#sec-cellkey}
 
-院心的经纬度是 $(116°,40°)$。用 [S2](https://github.com/golang/geo/tree/master/s2) 定位到最细一层，rgeo 写出的键是
+给定 $q$ 和 100 米半径，库中哪几行值得取出完整几何？若只查 $q$ 所在格，街对面的店可能在另一个格。把圆盖满仍有一个问题。店铺存的是最细格，校园存的格有时比查询格更粗。
+
+## 从层级到字符串 {#encoding}
+
+```{=html}
+<span id="面号和路径" class="legacy-anchor"></span><span id="取位与复原" class="legacy-anchor"></span><span id="长度的代价" class="legacy-anchor"></span>
+```
+
+S2 把球面分为六个面，每个格递归分成四个子格。这里用首字符记录面号 0 至 5，随后每一级用一个四进制字符记录子格在 S2 遍历顺序中的位置。方向随父格变化，数字本身不表示固定的东南西北。
+
+设 S2 的 64 位编号为 $z$，级别为 $L$。`CellKey` 先写 `Face()`，再从高位依次读取两位：
+
+$$
+c_i=\left\lfloor z/2^{61-2i}\right\rfloor\bmod 4,
+\qquad 1\le i\le L.
+$$
+
+键长为 $L+1$。反向解析时写回面号和各级的两位，再在第 $2(30-L)$ 位设置层级标志，最低位从 0 编号。层级 30 的叶键有 31 个字符，省去尾部字符就得到祖先。代价是索引中的文本键比原始八字节编号长。
 
 ```text
-1223320030332120100032330321022
+查询点   1220212103230103 230213230233322
+全家     1220212103230103 233113232310123
+校园一格 1220212103230103
 ```
 
-市场左半边用到的一个键短得多，只有 `1223320030332120`。把两行左端对齐，短的那一行恰好是长行的开头。接下来要用数据库里的字符串比较，找出这个格子里登记的全部对象。
+上表空格仅供分组。三个键共享前 16 个字符。校园还有另一格，不能把一个键当作完整的面。
 
-## 面号和路径
-
-把球面上的一点从球心投向立方体。面上两个坐标各分成两半，得到四个子格。如此重复三十次。若只需包含关系，记录每一步进了哪个孩子就够了。
-
-S2 沿 Hilbert 曲线给四个孩子编号。一级里的 0、1、2、3 有先后次序，却没有固定的东南西北方位。进入下一级，曲线的朝向可能改变。试图把每个 0 都当成西南角，会把相邻层拼错。[《铺满地球》的 S2 一讲](https://dontreadthisline.github.io/grid-lectures/lectures/04-s2/)画出了转向的过程。此处沿用库给出的顺序。
-
-| 内容 | S2 的 64 位 CellID | rgeo 的 cellkey |
-|:--|:--|:--|
-| 所属面 | 最高 3 位 | 首字符 0 到 5 |
-| 路径 | 每层 2 位 | 每层一个字符 0 到 3 |
-| 层级 | 最低有效 1 的位置 | 字符数减一 |
+## 从前缀到半开区间 {#interval}
 
 ```{=html}
-<div class="yard" id="prefix-demo">
-<label class="xline">层级 <input type="range" min="0" max="30" value="15" aria-label="S2 层级"><output></output></label>
-<div class="note" aria-live="polite"></div>
-</div>
-<script>
-(() => {
-const b=document.querySelector('#prefix-demo'), line=b.querySelector('input')
-const draw=()=>{
- const l=Number(line.value), leaf='1223320030332120100032330321022', p=leaf.slice(0,l+1)
- const path=Array.from(p.slice(1),v=>Number(v).toString(2).padStart(2,'0')).join('')
- const bits='001'+path+'1'+'0'.repeat(60-2*l)
- const hex=BigInt('0b'+bits).toString(16).padStart(16,'0')
- b.querySelector('output').textContent='L'+l+' · '+p.length+' 字节'
- b.querySelector('.note').innerHTML='<div style="font:14px/1.9 ui-monospace,monospace;overflow-wrap:anywhere">键　<strong>'+p+'</strong><span style="opacity:.42">'+leaf.slice(l+1)+'</span><br>位　<span style="color:#305a95">001</span>'+path+'<b style="background:#ffcd93">1</b><span style="opacity:.52">'+bits.slice(4+2*l)+'</span><br>ID　0x'+hex+'</div>橙底为层级标志，右边补 '+(60-2*l)+' 个零。'
-}
-line.oninput=draw;draw()
-})()
-</script>
+<span id="一段字典序" class="legacy-anchor"></span>
 ```
 
-将滑块放在 L15。面号为 1，十五个子序号占 30 位，紧跟一个标志位和 30 个零。整个数为 `0x35f067cc40000000`。把滑块推到 L16，原标志位的位置成了路径的一部分。要找父格，不能简单把这个整数右移两位，面号也会跟着移动。
-
-## 取位与复原
-
-设层级为 $L$。最低位的编号是 0，第 $i$ 级子序号占第 $62-2i$ 和 $61-2i$ 两位。用一次移位和掩码就能读出。
-
-```go
-face := id >> 61
-digit := (id >> (61 - 2*i)) & 3   // i = 1 ... L
-```
-
-反过来，读入面号 $f$ 和每位数字 $a_i$，所求整数是
+令 $p$ 为查询前缀。表列采用 `COLLATE "C"`。按这个顺序，等于 $p$ 的键排在它的所有后代之前，同一长度的下一个前缀排在这些后代之后。因此所有以 $p$ 开头的合法键都在
 
 $$
-f\,2^{61}+\sum_{i=1}^L a_i\,2^{61-2i}+2^{60-2L}.
+[p,\operatorname{NextKey}(p)).
 $$
 
-三个部分占据不重叠的位段。最后一项给出终止位置。即使路径全是 0，父格与子格仍能区分。仓库的 [CellKey 与 ParseKey](https://github.com/dontreadthisline/rgeo/blob/main/internal/geo/cellkey.go) 分别实现这两个方向。
+`NextKey` 从末尾按四进制加一，遇到 3 就写 0 并向左进位。实测的一个下界为 `1220212103230103`，上界为 `1220212103230110`。若路径全为 3，进位落到面号；越过最后一个面时，6 也能充当排他上界。
 
-## 一段字典序
-
-先看不进位的情形。取前缀 `1202`，以它开头的任意字符串都落在半开区间 $[1202,1203)$。反过来，合法键若更早一位就不同，要么小于下界，要么不小于上界。于是这次区间扫描恰好等于前缀匹配。这里比较的是字符串，键列用 `COLLATE "C"`。
-
-再看 `1203`。程序从右向左进位，得 `1210`。将下面的排他上界从 `1210` 改到 `121`，观察哪一行消失。
+有一个细节影响扫描量。进位后保留的尾零使上界具有原长度。`122021210323011` 是上界自身的短前缀，也落在这个区间，却不属于下界的子树。因此区间在混合键长时可能多读粗格。精筛会再次检查几何。
 
 ```{=html}
-<div id="key-range" class="yard">
-<div class="controls"><button data-hi="1210">同长上界 1210</button><button data-hi="121">截短上界 121</button></div>
-<div class="ledger"></div>
-<script>
-(() => {
- const el=document.querySelector('#key-range')
- function choose(hi){
- el.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.hi===hi))
- el.querySelector('.ledger').innerHTML=['120','1203','12030','120333','121','1210','1211'].map(k=>{
- const hit=k>='1203'&&k<hi
- return '<div class="line"><span>'+k+'</span><span>'+(hit?'命中':'略过')+'</span><span style="grid-column:3/5;--w:'+(k==='121'&&hit?'100':'0')+'%">'+(k.startsWith('1203')?'本格及后代':k==='120'?'祖先':k==='121'?'邻格的短键':'邻支')+'</span></div>'
- }).join('')
- }
- el.querySelectorAll('button').forEach(b=>b.onclick=()=>choose(b.dataset.hi));choose('1210')
-})()
-</script>
-</div>
+<figure class="plate">
+<svg viewBox="0 0 500 230" role="img" aria-label="查询格 p 的祖先短于 p，区间扫描只能向下覆盖自身与后代。祖先由等值查询补回。">
+<g fill="none" stroke="#b5a887" stroke-width="1.6"><path d="M250 42V75M250 115V137M66 162V137H434V162M189 137V162M311 137V162"/></g>
+<g stroke="#35567f" fill="#e6eafb"><rect x="15" y="162" width="102" height="35"/><rect x="138" y="162" width="102" height="35"/><rect x="260" y="162" width="102" height="35"/><rect x="383" y="162" width="102" height="35"/></g>
+<rect x="185" y="7" width="130" height="35" stroke="#286449" fill="#e2ecdf"/>
+<rect x="185" y="75" width="130" height="40" stroke="#9f3828" fill="#f8e2d6"/>
+<g font-size="17" text-anchor="middle"><text x="250" y="31">…010</text><text x="250" y="101">p = …0103</text>
+<text x="66" y="185">…01030</text><text x="189" y="185">…01031</text><text x="311" y="185">…01032</text><text x="434" y="185">…01033</text>
+<text x="401" y="31" fill="#286449">等值补查</text><text x="250" y="222" fill="#35567f">区间覆盖自身与后代</text></g>
+</svg>
+<figcaption><b>图 3.1</b>只画末几位。短键 …010 小于区间下界。若它代表覆盖查询点的面，只扫区间就不能依靠这个键找到该面。</figcaption>
+</figure>
 ```
 
-短键 `121` 恰好夹在中间。若这列只放等长叶键，它不可能出现。市场这类面会写入较短的键，所以这里的查询允许多取。图中截短上界是另一种写法，便于比较。程序用的是同长上界。图中故意缩短了路径。要构造能实际入库的 L8 短键，可在面号后补六个零，将三个键分别换成 `1000000203`、`1000000210` 和 `100000021`。
+实现把每个前缀自身及其祖先截到第 8 级，合并去重，再把等值条件与所有区间用 `OR` 连接。第 8 级来自面覆盖入库的最小级别。若导入允许更粗的格，查询的截断条件也要一并改动。
 
-最后一个面的末格若形如 `5333`，进位得到 `6000`。它能充当 SQL 的排他上界，拿去当 S2 格子解码则会失败。
+## 为什么先查 180 米 {#cover}
 
-## 长度的代价
+道路只在样点上有键。设 $u$ 为道路上距 $q$ 最近的点，$v$ 为它沿线相邻的采样点。若采样弧长与检索使用同一度量，且每一段弧长不超过 $s$，则
 
-一个 64 位整数占 8 字节。叶键有 31 个 ASCII 字符，仅字符本身就多 23 字节。每一千万条叶键，差额约 230 MB，尚未计入行头、索引页和对齐开销。换来的便利是取祖先只需截短字符串。这个选择与 PostgreSQL 对键的排序规则绑在一起，迁库时值得拿上面的短键例子做回归测试。
+$$
+d(q,v)\le d(q,u)+d(u,v)\le r+s.
+$$
+
+首尾端点也采样时，理想条件下取两侧较近者还可用 $s/2$。实现使用整段 $s$ 留余量。采样以首点为原点做局部投影，精筛以查询点为原点，S2 用球面。三种度量存在差别，上式本身无法证明任意长折线在任意纬度都无漏检。
+
+令 $\rho=r+s$，单位为米。`RadiusToLevel` 先算
+
+$$
+L=16-\lfloor\log_2(\rho/100)\rfloor,
+$$
+
+再限制到 $[12,17]$。查询用角半径 $\rho/R$ 的球冠，覆盖级别在 $L-2$ 至 $L$ 之间，目标格数 8。此处 $\rho=180$，$L=16$，实际得到 8 个前缀。覆盖格数受最小层级约束，不能把目标值理解为 SQL 行数上限。
+
+## 直接比较两种查询 {#scan}
+
+```sql
+SELECT cellkey, entity_id, etype
+FROM recall_entity
+WHERE (cellkey >= $1 AND cellkey < $2)
+   OR cellkey = ANY($3);
+```
+
+上面只展开一个区间。实测对同一组前缀调用两次 `RecallScan`，第一次不传祖先，第二次传完整键集。最后一列对第二次的返回按 `(etype, entity_id)` 去重。
+
+| 半径（米） | 前缀 | 等值键 | 仅区间行 | 合并行 | 对象 |
+|--:|--:|--:|--:|--:|--:|
+| 1 | 6 | 25 | 9 | 10 | 7 |
+| 10 | 6 | 25 | 9 | 10 | 7 |
+| 15 | 5 | 23 | 12 | 13 | 8 |
+| 100 | 8 | 25 | 19 | 19 | 9 |
+| 200 | 8 | 24 | 20 | 20 | 9 |
+
+100 米时校园键恰与一个前缀相等，两种查法行数相同。换到[第五讲](04-admin.qmd)的校园南端顶点，半径 3 米，区间读出 5 行，补查后为 6 行。核验程序比较两次返回的主键，差集是 `etype=3, entity_id=1` 的 `1220212103230103`，正是校园的覆盖键。点和道路的存储键都是叶键，不会短于查询前缀。这个差集证明区间查询漏了一条面索引记录。判断整个面是否漏召，还需排除同一面的其他覆盖键。
+
+设前缀数为 $P$，去重后的等值键数为 $A$，表长 $M$，返回 $H$ 行。在分别走 B 树索引的模型下，定位与读行的量级为 $O((P+A)\log M+H)$。实际 PostgreSQL 可改用顺序扫描或位图扫描，尤其这张样本表只有 20 行。服务还需 $O(H)$ 空间接收结果与去重，之后才取完整几何。
+
+::: {.source-note}
+实现依据　[键的编码](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/geo/cellkey.go) · [球冠和矩形覆盖](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/geo/cover.go) · [参数与去重](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/recall/recall.go) · [SQL 构造](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/storage/queries.go)
+:::

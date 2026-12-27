@@ -1,32 +1,24 @@
-# rgeo · 坐标的归处
+# rgeo · 反向地理编码
 
 给定一个坐标，rgeo 分别查附近的地名和该点所属的行政区。输入、输出与数据预处理见 [反向地理编码八讲](https://dontreadthisline.github.io/rgeo/)。服务用 Go、Goravel、pgx 和 PostgreSQL，真实数据由 Python 提取 OSM，行政边界另行导入。
 
-## 三十秒读一次结果
+## 文晖路的一次反查
 
-[随书小地图](https://dontreadthisline.github.io/rgeo/01-intro.html) 画了座带天井的市场。天井中心到书亭 6 米，到最近的内墙 20 米。查询半径设为 15 米，索引命中六行，合并成四个对象，最后只剩书亭。把位置向东挪五米，半径设为 100 米，市场排在书亭前面，人却还在天井里。[评分推导](https://dontreadthisline.github.io/rgeo/05-rank.html) 给出换名的位置。
+[随书实验](https://dontreadthisline.github.io/rgeo/07-diff.html) 从公开地图中选出杭州文晖路的九个实体。在 WGS84 坐标 `(120.15917, 30.2832)` 查询，半径设为 10 米时只查到文晖路，15 米时首项是可的，100 米时首项为全家。两家店相差 3.26 米，[第六讲](https://dontreadthisline.github.io/rgeo/05-rank.html#threshold) 推导了默认规则下的临界距离。
 
-从仓库根目录复算。只需 Go 1.25 或兼容工具链，不需要数据库。第一条命令跑几何与坐标单测。后两条命令用四个对象逐米检查全部 723 次查询，重建图里的数据并与随书版本比较。
-
-```bash
-./scripts/go.sh test ./internal/geo ./internal/coord
-lab=docs-book/resources/yard
-work=$(mktemp -d)
-./scripts/go.sh run "$lab/replay.go" > "$work/trace.js"
-cmp "$work/trace.js" "$lab/trace.js"
-```
-
-[replay.go](docs-book/resources/yard/replay.go) 在内存模拟 SQL 的前缀条件，调用实际几何与打分函数。它不测 HTTP、连接池或数据库性能。
-
-## 从小地图起一个服务
-
-按[第七讲](https://dontreadthisline.github.io/rgeo/08-api.html)生成 NDJSON、GeoJSON，创建专用 PostgreSQL 库并启用 PostGIS。**`rgeo:migrate` 会删除重建七张业务表。现有数据请保留在另一库。** 行政样本已用 WGS84 表示，导入时传 `--gcj02=false`。样本是虚构的，不要混进正式数据。
+按[第八讲](https://dontreadthisline.github.io/rgeo/07-diff.html#prepare)准备样本，配置应用密钥与专用 PostgreSQL / PostGIS 空库。**`rgeo:migrate` 会删除并重建七张业务表。** 在原始样本库上运行[只读核验程序](docs-book/resources/wenhui/probe.go)，逐米检查 1 至 200 米的反查结果。将 `RGEO_PG_DSN` 设为示例库连接串后执行以下命令。
 
 ```bash
-curl -fsS 'http://127.0.0.1:3000/v1/reverse?lng=116&lat=40&radius=100&num=4'
+./scripts/go.sh run ./docs-book/resources/wenhui
 ```
 
-期望顺序为书亭、市场、东街 8 号、东街。市场的 `in_contour` 为假，首名的 `confidence` 为 3。更换数据后，同一坐标会返回不同的名字。
+[旧版天井实验](https://dontreadthisline.github.io/rgeo/07-diff.html#yard) 仍可单独运行。[replay.go](docs-book/resources/yard/replay.go) 使用合成几何模拟 SQL 匹配，不需要数据库。
+
+## HTTP 接口
+
+```http
+GET /v1/reverse?lng=120.15917&lat=30.2832&radius=100&num=10
+```
 
 | GET 参数 | 约定 |
 |:--|:--|

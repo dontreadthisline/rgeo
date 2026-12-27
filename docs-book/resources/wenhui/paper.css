@@ -1,0 +1,76 @@
+:root {
+  --ink:#302a20; --muted:#6c604b; --rule:#cfc2a2; --paper:#faf6e9;
+  --red:#9f3828; --green:#286449; --blue:#35567f; --gold:#936319;
+  --serif:"Songti SC","Noto Serif CJK SC","Source Han Serif SC","STSong","SimSun",serif;
+  --ia-bg:var(--paper); --ia-panel:#f3ecd8; --ia-accent:var(--red);
+  --ia-accent-deep:#73281d; --ia-border:var(--rule);
+  --gen-font-serif:var(--serif); --bs-body-bg:var(--paper); --bs-body-color:var(--ink);
+  --bs-border-color:var(--rule); --bs-link-color:var(--red);
+}
+body, #quarto-sidebar, #quarto-header .quarto-secondary-nav, main.content, .quarto-body {
+  background:var(--paper)!important; color:var(--ink); font-family:var(--serif);
+}
+body {line-height:1.91}
+body a, main.content a, #quarto-sidebar .sidebar-link.active, #quarto-margin-sidebar nav#TOC a.active {
+  color:var(--red); text-underline-offset:.22em
+}
+a:hover, main.content a:hover {color:var(--blue)}
+main.content :is(h1,h2,h3),#quarto-sidebar .sidebar-title,#quarto-margin-sidebar h2 {
+  font-family:var(--serif)!important; color:var(--ink); font-weight:600; line-height:1.48;
+}
+main.content {font-size:1.065rem; overflow-wrap:anywhere}
+main.content p {line-height:1.97;text-align:start}
+main.content h2 {font-size:1.36em; margin-top:2em; border-bottom:1px solid var(--rule)}
+main.content h3 {font-size:1.17em}
+main.content h1.title {font-size:1.85em;letter-spacing:.035em}
+main.content .chapter-number,main.content .header-section-number,.sidebar-item .chapter-number {color:var(--red)}
+#quarto-sidebar {border-right:1px solid var(--rule)}
+#quarto-sidebar .sidebar-item {margin:.38em 0}
+#quarto-sidebar .sidebar-item-text {line-height:1.55}
+#quarto-margin-sidebar nav#TOC a.active {border-left-color:var(--red)}
+.cover-link {display:block;border-bottom:1px solid var(--rule);padding:.5rem 0;margin-bottom:.7rem;font-size:.9rem;text-decoration:none}
+main.content table {font-variant-numeric:tabular-nums; border-block:1px solid var(--muted);font-size:.9em;line-height:1.65}
+main.content table :is(th,td) {font-family:var(--serif);background:transparent;color:var(--ink);padding:.48em .38em;border-bottom:1px solid var(--rule)}
+main.content table th {border-bottom-color:var(--muted);font-weight:600}
+main.content code:not(pre code) {color:#7c3828;white-space:normal;overflow-wrap:anywhere}
+main.content pre {line-height:1.6;white-space:pre;overflow:auto; background:#f4edda;padding:.9em;font-size:.85em;border-radius:0}
+main.content div.sourceCode {border:0;border-left:2px solid var(--gold);background:#f4edda;border-radius:0}
+main.content .math.display {display:block;max-width:100%;overflow-x:auto;overflow-y:hidden}
+main.content .katex {font-size:1.06em}
+main.content .katex-display {padding:.15em 0}
+.plate {margin:1.8em auto; max-width:650px; padding:1em 0 .6em; border-block:1px solid var(--rule)}
+.plate svg,.cover-art {display:block;width:100%;height:auto;margin:auto;font-family:var(--serif);fill:var(--ink)}
+.plate figcaption, .plate .caption, main.content .source-note, .source-note {color:var(--muted);font-size:.86em;line-height:1.78;margin:.9em 0 .4em;text-align:left}
+.plate figcaption b {color:var(--red);margin-right:.55em}
+.plate label {display:flex;gap:.7em;align-items:center;flex-wrap:wrap}
+.plate input {min-width:7rem;flex:1;accent-color:var(--red)}
+.plate output {font-variant-numeric:tabular-nums;color:var(--red);min-width:3.5em}
+.plate .reading {display:block;margin:.6em 0; color:var(--green); font-size:.93em;min-height:2em}
+.plate button {background:transparent;border:1px solid var(--rule);padding:.2em .68em;font:inherit;font-size:.86em;color:var(--ink);cursor:pointer}
+.plate button[aria-pressed=true] {color:var(--paper);background:var(--red)}
+@media(min-width:992px){
+ #quarto-content>main.content,#quarto-content>.page-navigation {padding-inline:clamp(1rem,3vw,2.8rem)!important;max-width:54rem!important}
+}
+@media(max-width:600px){
+ main.content {font-size:1rem}
+ main.content h1.title {font-size:1.55em}
+ main.content h2 {font-size:1.23em}
+ main.content table {font-size:.85em}
+ main.content table :is(th,td) {padding:.42em .24em}
+ .plate {margin:1.3em auto}
+ .plate .reading {min-height:3.5em}
+}
+.legacy-anchor {display:block;scroll-margin-top:7em}
+#quarto-margin-sidebar nav#TOC a.active {color:var(--red)!important}
+#quarto-sidebar .sidebar-item-text {font-size:.96em}
+main.content pre.text,main.content pre.http,main.content pre.text code,main.content pre.http code {
+  white-space:pre-wrap;overflow-wrap:anywhere
+}
+@media(max-width:600px) {
+  main.content h1.title {font-size:clamp(1.16rem,6vw,1.55rem);text-wrap:balance}
+  main.content p.subtitle {font-size:1.04rem;line-height:1.65;text-wrap:balance}
+  main.content pre.sourceCode > code > span {white-space:pre-wrap;overflow-wrap:anywhere}
+  main.content pre.sourceCode {white-space:pre-wrap}
+  main.content .katex-display>.katex {font-size:1em}
+  .plate svg {width:calc(100% + 1.4rem);max-width:none;margin-inline:-.7rem}
+}

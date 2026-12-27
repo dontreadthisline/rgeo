@@ -1,92 +1,98 @@
-# 把市场装进本地服务 {#sec-api}
+# 门牌插值与响应语义 {#sec-api}
 
-## 先做一次不访问数据库的计算
+用户想把“文晖路”补成带号码的地址。样本的两个锚点写着 302 和 348，查询点离两者都超过 144 米，离连接两点的线段却仅有 0.125 米。能不能据此显示门牌？先看程序能否找到这条线段。
 
-在仓库根目录运行。需要可用的 Go 工具链，版本见 `go.mod`。第一次编译会取得项目依赖。
-
-```bash
-lab=docs-book/resources/yard
-work=$(mktemp -d)
-./scripts/go.sh run "$lab/replay.go" > "$work/trace.js"
-cmp "$lab/trace.js" "$work/trace.js"
-./scripts/go.sh run "$lab/replay.go" "$work/market"
-ls "$work/market"
-```
-
-第一次运行把逐点计算的记录写入标准输出，把院心等九处的摘要写入标准错误。第二次给程序一个尚不存在的目录名，得到四份实体文件和一份行政区 GeoJSON。区划码 990101、990102 仅供本次实验使用。没有插值段。
-
-在 `trace.js` 里，数组固定按市场、书亭、门牌、东街的顺序存储。`Frames[0].R[100].Hits` 为 `[2,1,1,4]`，对应八条索引记录。`Order` 为 `[1,0,2,3]`，这些数字是示例数组下标，与实体表的主键分开。
-
-## 六张有数据的表
-
-以下实验需要 PostgreSQL、客户端命令和 PostGIS。连接串以本机当前数据库用户为例。**迁移会删除并重建七张业务表。** 在上节定义了 `work` 的同一终端中执行。下面的子 shell 在建库失败时退出。
-
-```bash
-(
-set -eu
-db="rgeo_market_$$"
-createdb -h localhost "$db"
-export RGEO_PG_DSN="postgres://localhost/$db?sslmode=disable"
-test "$(psql "$RGEO_PG_DSN" -Atc 'SELECT current_database()')" = "$db"
-test -f "$work/market/admin.geojson"
-./scripts/go.sh run . artisan rgeo:migrate
-./scripts/go.sh run . artisan rgeo:import --dir "$work/market"
-./scripts/go.sh run . artisan rgeo:admin \
-  --file "$work/market/admin.geojson" --gcj02=false
-psql "$RGEO_PG_DSN" -c 'SELECT etype, count(*) FROM recall_entity GROUP BY etype ORDER BY etype'
-APP_PORT=3000 ./scripts/go.sh run .
-)
-```
-
-三条 artisan 命令各自提交。迁移、实体导入、行政导入分开执行，把迁移指向旧库，下一步即使回滚也无法恢复旧库。用于对外服务时，应先在新库完成验证再切换连接。
-
-实体占 `poi`、`street`、`aoi` 三张表，索引占 `recall_entity`。行政区另有 `admin` 和 `admin_cell`。第七张表 `addr_interp` 留空。查询输出应按类型依次计得 1、1、2、4 行。
-
-## 读一次响应
-
-另开终端执行。
-
-```bash
-curl -fsS 'http://127.0.0.1:3000/v1/reverse?lng=116&lat=40&radius=100&num=4' \
-  | python3 -m json.tool
-```
-
-从上到下核对四个地方。
-
-| 字段 | 预期 | 若不符，先查 |
-|:--|:--|:--|
-| data.top[0].name | 书亭 | 点实体是否入库，importance 是否为零 |
-| data.top[1].in_contour | false | 市场几何是否仍有内环 |
-| data.top[1].distance_m | 约 20 | 有没有只测外环 |
-| data.admin_chain[0].name | 西区 | 是否误开 GCJ02 转换，两个区是否都导入 |
-
-东街的 `location` 取折线顶点数组下标 `len/2`。这里只有两个端点，得到的是北端。市场的代表点由样本文件指定为院心，恰在洞里。这两个坐标都不能拿来复算 `distance_m`。调用方若要画最短线，还需要取得对应的几何。
-
-## 一次请求经过的进程
+## 一条没有街名的记录 {#join}
 
 ```{=html}
-<svg class="sheet" viewBox="0 0 560 300" role="img" aria-label="一次请求并行查询周边对象与行政区，经过等待和排序后形成响应">
-<defs><marker id="dir" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#116659"/></marker></defs>
-<g fill="none" stroke="#116659" stroke-width="1.5" marker-end="url(#dir)"><path d="M280 40V52H132V74"/><path d="M280 40V52H428V74"/><path d="M132 113V138"/><path d="M428 113V138"/><path d="M132 178V196H280V214"/><path d="M428 178V196H280V214"/></g>
-<g fill="#dfebe4"><rect x="130" width="300" height="40"/><rect x="8" y="74" width="248" height="39"/><rect x="304" y="74" width="248" height="39"/><rect x="8" y="139" width="248" height="39"/><rect x="304" y="139" width="248" height="39"/></g>
-<rect x="90" y="216" width="380" height="44" fill="#f2dfc9"/>
-<g fill="#193c3b" font-size="15" text-anchor="middle"><text x="280" y="26">Reverse · 转换输入坐标</text><text x="132" y="99">Recall · 格子范围和祖先</text><text x="428" y="99">Resolve · 31 个前缀</text><text x="132" y="164">取详情、量距离、留至多 200 项</text><text x="428" y="164">取区划、判包含、按级选取</text><text x="280" y="244">两路返回 · 可选门牌插值、排序、空集回退</text><text x="280" y="286">HTTP 200 · top 与 admin_chain</text></g>
+<span id="六张有数据的表" class="legacy-anchor"></span>
+```
+
+[插值 way](https://www.openstreetmap.org/way/26787319) 只给出 `addr:interpolation=even`。两个节点提供号码，way 本身没有 `addr:street`。提取器从 way 读取街名，写出的 `street` 为空。导入器按街名保留第一条道路的编号，查不到时写入空值。原库的 `addr_interp` 只有以下一行。
+
+| id | street_id | start_num | end_num | parity |
+|--:|:--|--:|--:|:--|
+| 1 | NULL | 302 | 348 | e |
+
+默认配置 `enable_interp=false`。开启时，服务在最终打分**之前**遍历通过精筛与距离截断的每条道路。它执行的查询可简写为
+
+```sql
+SELECT i.id, i.start_num, i.end_num, i.parity
+FROM addr_interp AS i
+JOIN street AS s ON s.id = i.street_id
+WHERE s.name = $1;
+```
+
+空外键连不到道路，因而原库即使开启插值仍返回六项。在裁出实验样本之前，检查同批区域数据的 `interps.ndjson`，148 条插值记录的街名均为空。这一计数只描述这份提取文件。它既不代表其他地区的覆盖率，也不能说明现场缺少门牌。
+
+## 由锚点反算号码 {#interpolate}
+
+```{=html}
+<span id="先做一次不访问数据库的计算" class="legacy-anchor"></span>
+```
+
+另建对照库，仅在提取结果中把该段的 `street` 改为“文晖路”。这是检验代码的人工关联，未据此认定真实地址。`street_id` 变为 1。若有多条同名插值段，程序对各自的首尾直线投影，取距离最小的一条。
+
+```{=html}
+<figure class="plate">
+<svg viewBox="0 0 510 198" role="img" aria-label="由东向西从 302 号到 348 号做门牌插值。中间投影的连续门牌值约为 324.985。">
+<g fill="none"><path d="M43 126L467 50" stroke="#35567f" stroke-width="2.5"/>
+<path d="M255 88L245 32" stroke="#9f3828" stroke-width="2" stroke-dasharray="4 3"/>
+<path d="M253 77L264 75 266 86" stroke="#9f3828"/>
+<path d="M413 112L105 167L117 157M105 167L120 172" stroke="#78694b" stroke-width="1.6"/></g>
+<g fill="#35567f"><circle cx="43" cy="126" r="5"/><circle cx="467" cy="50" r="5"/><circle cx="255" cy="88" r="5"/></g>
+<circle cx="245" cy="32" r="5" fill="#9f3828"/>
+<g font-size="17"><text x="218" y="30">q</text><text x="12" y="104">348 号</text><text x="400" y="31">302 号</text>
+<text x="266" y="54" fill="#9f3828">0.125 m</text><text x="213" y="118">t ≈ 0.49967</text>
+<text x="14" y="154">西 · t = 1</text><text x="416" y="82">东 · t = 0</text><text x="200" y="178">号码递增方向</text></g>
 </svg>
+<figcaption><b>图 7.1</b>插值段方向和投影。为区分查询点和垂足，放大了垂距。两端锚点及方向取自原 way，街名只在对照组补入。</figcaption>
+</figure>
 ```
 
-[Goravel 控制器](https://github.com/dontreadthisline/rgeo/blob/main/app/http/controllers/reverse_controller.go) 解析查询参数。服务在首次使用时由 `sync.Once` 创建，持有 pgx 连接池。[Reverse](https://github.com/dontreadthisline/rgeo/blob/main/internal/rgeo/service.go) 派两条 goroutine 分别处理附近实体与行政区，等待两路返回。任一路报错都返回失败，不能把数据库错误解释成「未知区域」。
+东端为 $(120.1606269,30.283512)$，西端为 $(120.1577118,30.2828854)$。设它们在查询点局部平面中的向量为 $A,B$。用[第四讲](03-recall.qmd#projection)的投影式重新计算这条段的 $t$。实测 $t_q=0.4996689864$，它与道路折线的 $T=0.441488$ 无关。假设号数沿该段均匀变化，则
 
-对于院心，主体查询一次扫描索引，随后分别取点、面、线，共四次数据库调用。行政查询先查格子，缓存未命中再取几何，需一到两次调用。没有插值时合计五到六次。若连接充足，等待时间近似由两支中较慢的支路决定。连接池紧张时，两支也可能互相等待。
+$$
+\begin{aligned}
+n(t)&=(1-t)n_0+tn_1,\\
+n(t_q)&=302+46\times0.4996689864\\
+&\approx324.984773.
+\end{aligned}
+$$
 
-## 接口边界
+`math.Round` 先得到 325。`roundByParity` 遇到偶数段上的奇数，因 $324.984773>325-1$ 而加一，得到 **326**。按最近偶数比较，324 其实更近。此处必须按实现复算，不能把它描述为取最近偶数。另一个风险来自提取器，它用最小值和最大值排列端号，却保留原始端点顺序。若 way 沿号码递减方向绘制，端号和坐标可能错配。本例的原始顺序是递增的。
 
-`GET /v1/reverse` 的 `lng`、`lat` 必填，先经度后纬度。经度范围 $[-180,180]$，纬度 $[-90,90]$。`radius` 默认 100 米，范围 $(0,2000]$。`num` 默认 10，整数范围 1 至 50。`coord_type` 接受小写的 `wgs84` 或 `gcj02`，默认前者。
+## 同一门牌为什么出现两次 {#duplicates}
 
-对于 GCJ02，程序用原点估计值做正向变换，计算残差，修正估计值，重复六次。输出 `input` 仍是传入的数字，候选 `location` 采用 WGS84。行政区导入也有一处同类开关，样本已经用 WGS84 表示，因此必须关闭。
-
-```bash
-curl -i 'http://127.0.0.1:3000/healthz'
-curl -i 'http://127.0.0.1:3000/v1/reverse?lng=116&lat=40&radius=0'
+```{=html}
+<span id="一次请求经过的进程" class="legacy-anchor"></span>
 ```
 
-第一条只检查 HTTP 是否响应。第二条应得到 400。收到 500 时读错误内容，再检查数据库连接、表结构和查询。应用若在第一次初始化时就记录了错误，修复配置后需重启进程。
+合成对象的类型是 `addr`，编号取插值段编号的相反数，位置取连续投影点，`address.housenumber` 保存取整后的号码。距离也量到投影点，程序没有把取整后的号码反投影到新的位置。其重要度为 0，故得分为 $\exp(-0.125197/60)=0.997916$。
+
+| 数据与开关 | 半径（米） | 返回数 | 合成项及首项 |
+|:--|--:|--:|:--|
+| 原库，关 | 100 | 6 | 无，首项全家 |
+| 原库，开 | 100 | 6 | 无，首项全家 |
+| 对照库，开 | 100 | 8 | 第 3、4 项均为 `addr/-1`，首项全家 |
+| 对照库，开 | 10 | 2 | 第 1 项为 `addr/-1`，等级 4 |
+
+两条文晖路在 100 米内同时入选，各自按同一个名称查到同一段。追加后没有第二次去重。10 米内只有道路 2，尽管关联指向道路 1，按名称仍能查到该段。再把半径缩到 1 米，连最近的道路也不能入选，插值不会启动。
+
+若要改进地址展示，可先将推算号码明确标注为估计值，并按段编号检查重复。若要改进关联本身，还需道路方向、同名街道的空间范围、端号与坐标的配对信息。规避显示重复不足以证明门牌归属正确。
+
+## HTTP 边界和故障 {#http}
+
+```{=html}
+<span id="读一次响应" class="legacy-anchor"></span><span id="接口边界" class="legacy-anchor"></span>
+```
+
+`GET /v1/reverse` 的 `lng` 和 `lat` 必填。对普通有限数，经度限于 $[-180,180]$，纬度限于 $[-90,90]$。`radius` 默认 100，显式提供时要求 $0<r\le2000$ 米。`num` 默认 10，允许 1 到 50 的整数。插值开关属于服务配置，HTTP 参数没有这个选项。
+
+实测 `radius=2001` 返回 400；直接调用 Go 服务时，过大的半径却会被限制到 2000。`num=1` 只留下全家，分数和距离不变。控制器用 `ParseFloat` 和范围比较，未显式拒绝 `NaN`，调用方应只发送有限数值。
+
+连接初始化、实体查询或区划查询报错时，控制器返回 500。插值查询单独失败时，编排层跳过该合成项，仍可能成功返回其他候选。只凭响应里没有门牌，无法区分开关关闭、缺少关联、超出半径和插值查询失败。`GET /healthz` 只回答进程能否响应。
+
+::: {.source-note}
+实现依据　[插值提取](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/pipeline/src/rgeo_pipeline/extract.py) · [街名关联](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/storage/queries.go) · [取整实现](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/interp/interp.go) · [编排](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/rgeo/service.go) · [HTTP 控制器](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/app/http/controllers/reverse_controller.go)
+:::

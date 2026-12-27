@@ -1,98 +1,126 @@
-# 逐米检查与三十个地名 {#sec-diff}
+# 对照实验与复现方法 {#sec-diff}
 
-## 把图上的每一米都查一遍
+如果前缀查询漏掉一家店，按剩余对象计算的分数仍然可能全部正确。要检验召回，先准备一条不读空间索引的路径。文晖路样本足够小，每个半径都可以直接遍历九个对象。
 
-从 $x=-120$ 到 $x=120$，含两个端点，共 241 个位置。每个位置分别查 15、40、100 米。先在四个对象上逐一量距，不走索引。凡距离符合条件的对象，都必须至少有一行索引满足这次检索的条件。随书的 `replay.go` 每次运行都会检查这个条件，发现缺失立即报告位置、半径和对象编号。
-
-| 半径 | 查询数 | 索引累计命中行数 | 精筛后累计对象数 |
-|--:|--:|--:|--:|
-| 15 米 | 241 | 1,272 | 230 |
-| 40 米 | 241 | 1,738 | 437 |
-| 100 米 | 241 | 1,913 | 731 |
-
-这一轮 723 次检查中，半径内对象没有漏检。一列是带重复的索引行，另一列是对象，直接拿两列相除不能当作召回率。以下代码可在书页的浏览器控制台里复算。
-
-```js
-for (const radius of [15, 40, 100]) {
-  const rows = Object.values(window.yardData.Frames).map(f => f.R[radius])
-  const hits = rows.flatMap(r => r.Hits).reduce((a,b) => a+b, 0)
-  const kept = rows.reduce((n,r) => n+r.Order.length, 0)
-  console.log(radius, rows.length, hits, kept)
-}
-```
-
-四个对象共享同一套距离函数，几何若有共同错误，遍历和索引检查可能一起通过。第一讲的分段函数正好提供一份独立参照。
-
-## 在 75 米处停一次
+## 两条计算路径 {#oracle}
 
 ```{=html}
-<div class="yard" data-view="flow" data-label="图七　距离显示与筛选先后" data-x="75" data-r="15">纸面距离 15 米，程序使用舍入前的距离比较。</div>
+<span id="把图上的每一米都查一遍" class="legacy-anchor"></span>
 ```
 
-按第一讲的式子，$x=75$ 时到市场恰为 15 米，理应在半径内。图中距离栏显示 15，最后一栏却写着「超出半径」。向西挪一米，市场就回来了。
+[随书核验程序](resources/wenhui/probe.go) 的 `verify` 从正排表按编号读出六个点、两条路和一个面，逐个调用几何函数，保存未舍入距离。对每个整数半径 $r=1,\ldots,200$ 米执行以下检查。
 
-从米换回经度，再用两个相近的经度相减，舍入误差足以改变最后几位。程序先比较原值，再将教学数据保留六位小数。用下面的代码看看误差的符号和量级。
-
-```python
-from math import cos, pi
-metres = pi * 6371008.8 / 180 * cos(40*pi/180)
-east = lambda x: 116 + x/metres
-d = (east(75)-east(60))*metres
-print(repr(d), d <= 15, round(d,6))
+```text
+参考组 ← 从全部九项中保留 d ≤ r 的对象，再按默认规则排序
+服务组 ← Reverse(q, r, num=10)，关闭插值
+若参考组为空，检查服务组只有一个 admin
+否则检查条数、每个名次上的类型和编号、分数差 ≤ 10⁻⁹
 ```
 
-正式测试可把样本分成两组。第一组离阈值足够远，必须严格判对。第二组紧贴阈值，保留原始数值、舍入方式和最终决策。若产品要求「显示 15 米就得搜到」，比较与显示就需要一套共同的舍入规则。
+同一个程序的 `scan` 另行构造查询前缀，以有、无祖先等值条件两种方式调用真实 SQL，得到第三讲的计数。`scan` 用于观察中间结果，不替代服务组的 `Reverse`。程序最后再创建一个允许插值的实例，用于第七讲的对照。
 
-## 故意制造三处错误
+## 固定输入的操作步骤 {#prepare}
 
-在临时副本中分别修改一次算例，每次只改一处，再从院心运行。
+在包含本书的仓库根目录操作。实验使用 Go 1.27.5、PostgreSQL 18.7、PostGIS 3.6.4、osmium 与仓库的 Python 项目。服务和提取逻辑采用 [204f45b](https://github.com/dontreadthisline/rgeo/tree/204f45b) 版本。准备包含指定对象的 `region.osm.pbf` 及项目格式的 DataV `china_admin.geojson`。若使用更新的地图，先比较对象版本与提取计数，不能预期逐位相同。
 
-| 改动 | 预计现象 | 检查方法 |
-|:--|:--|:--|
-| 在 match 函数里取消祖先相等判断 | 查询前缀比市场键细时，市场可能漏掉 | 找第一个 miss 所报的位置与半径 |
-| 删除市场几何的内环 | 院心到市场为 0，市场得 2 分 | 直接代入纸面距离函数，不能只看是否漏检 |
-| 改取东街两个端点作最近距离 | 院心查 100 米看不见东街 | 比较 $\sqrt{84^2+120^2}$ 与 84 |
-
-第一个错误发生在索引阶段，第二、三个发生在几何阶段。光拿到响应里的一串名字，无法知道错误属于哪一层。
-
-## 真实数据库里能查什么
-
-仓库保留了早期全国数据集的统计。以下是当时的记录，随书实验没有附带这份全国数据库。运行 `./scripts/go.sh run . artisan rgeo:selftest` 时，先记下本次实际检查数，再谈失败数。
-
-| 对象 | [自检程序](https://github.com/dontreadthisline/rgeo/blob/main/app/console/commands/selftest.go)的选点方法 | 旧记录 |
-|:--|:--|:--|
-| 行政区 | 遍历区划，从包围盒格网里找至多两个内部点，与 PostGIS 比较 | 3,237 个区划，记录为零处不一致 |
-| 面 | 至多 300 个面，各取至多两个内部点，以 100 米检索自身 | 记录为零缺失 |
-| 街道 | 至多 300 条，取顶点数组中间一项向北偏约 30 米，以 50 米检索自身 | 记录为零缺失 |
-
-内部点由程序自己的包含判定预选。若有一整块区域被误判为外部，它可能永远不会进入样本。边界也有语义差异。把一个点放在矩形边上，下面两个表达式分别给出假与真。
-
-```sql
-WITH g AS (
-  SELECT ST_MakeEnvelope(0,0,2,2,4326) AS a,
-         ST_SetSRID(ST_Point(0,1),4326) AS p
-)
-SELECT ST_Contains(a,p), ST_Covers(a,p) FROM g;
-```
-
-自检对内部点调用的是前者。若专门测 rgeo 的含边约定，应把后者也列入结果。否则可能把边界定义的差异报成几何错误。
-
-## 那三十个坐标
-
-[对照脚本](https://github.com/dontreadthisline/rgeo/blob/main/scripts/diff_amap.py) 选了北京 18 处、其他城市 12 处。给 rgeo 的是 WGS84，检索半径 300 米，取前 30 项。另一侧将坐标转到 GCJ02 后查询。两份结果分别比较区县名和道路名。
-
-```{=html}
-<svg class="sheet" viewBox="0 0 540 142" role="img" aria-label="三十处道路比较，二十一处同名，三处名称互含，六处本地无道路候选"><g fill="#12675a"><rect x="15" y="25" width="357" height="36"/></g><rect x="372" y="25" width="51" height="36" fill="#8b6517"/><rect x="423" y="25" width="102" height="36" fill="#b24c25"/><g text-anchor="middle" fill="white" font-size="17"><text x="194" y="49">21</text><text x="397" y="49">3</text><text x="474" y="49">6</text></g><g font-size="15" fill="#193c3b"><text x="15" y="87">同名 70%</text><text x="311" y="87">互含 10%</text><text x="433" y="87">缺路 20%</text><text x="15" y="123">道路比的是两份列表中最好的一对。</text></g></svg>
-```
-
-旧记录中，三十处区县同名。道路有 21 处在两份列表里找到相同名字，另有 3 处存在字符串包含关系。例如「阜通西大街」包含在「阜通西大街辅路」里。行人若在主辅路之间找上车点，这两个名字的区别恰好很重要。
-
-余下六处是首都机场 T3、大兴机场、门头沟山区、十渡、西湖断桥和奥林匹克森林公园中心。旧记录能说明本地返回列表里没找到道路。要区分源数据无路、道路无名、索引漏取和名次过低，需要沿各阶段保留的对象编号追查。
-
-这也说明 21/30 和 24/30 各自测了什么。只要两份列表中有一对道路名相同，哪怕本地道路排在第 30，仍计作同名。要评估用户看到的第一行地址，应另做标注，逐条记录首名、可接受的别名和错误原因。
+用新的工作目录保存每一批数据。`-r` 保留引用。下面的命令假设 `wenhui` 尚不存在。
 
 ```bash
-python3 scripts/diff_amap.py --help
+mkdir wenhui
+osmium getid -r region.osm.pbf \
+  n270145633 n12892380523 n3610055029 n3783173639 \
+  w26787319 w515574993 w1363311662 w516280777 \
+  -o wenhui/selection.osm.pbf
+uv run --project pipeline rgeo-pipeline run-extract \
+  --pbf wenhui/selection.osm.pbf --out wenhui/original
 ```
 
-实际运行对照会把点位发到外部服务，只用可公开的坐标。重做实验时同时保存源文件版本、区域边界版本、请求参数和两边的原始返回。题目的最后一个检查点仍在天井里。一个人从书亭走到墙边，先换地名，再跨边界。能把这两件事分别量出来，才知道该去改哪一行数据。
+取浙江省、杭州市、上城区、拱墅区、西湖区。保持源文件中的顺序。下列 Python 片段还生成一份只改变街名的副本，先检查插值段编号与原字段，再写入新目录。
+
+```python
+import json
+from pathlib import Path
+from shutil import copytree
+
+root = Path("wenhui")
+data = json.loads(Path("china_admin.geojson").read_text())
+codes = {330000, 330100, 330102, 330105, 330106}
+data["features"] = [
+    f for f in data["features"]
+    if int(f["properties"]["adcode"]) in codes
+]
+assert len(data["features"]) == 5
+(root / "admin.geojson").write_text(json.dumps(data))
+
+target = copytree(root / "original", root / "linked")
+path = target / "interps.ndjson"
+row = json.loads(path.read_text())
+assert row["osm_id"] == 26787319 and row["street"] == ""
+row["street"] = "文晖路"
+path.write_text(json.dumps(row, ensure_ascii=False) + "\n")
+```
+
+## 装入隔离数据库 {#database}
+
+```{=html}
+<span id="真实数据库里能查什么" class="legacy-anchor"></span>
+```
+
+先创建两个独立空库，确保能启用 PostGIS。按应用要求在本地配置 `APP_KEY` 与 `RGEO_PG_DSN`，不要把连接凭据写入代码。**`rgeo:migrate` 会删除并重建七张业务表，只能对本实验专用空库执行。** 核对连接目标后，将原始文件导入第一个库。
+
+```bash
+./scripts/go.sh build -o wenhui/rgeo .
+wenhui/rgeo artisan rgeo:migrate
+wenhui/rgeo artisan rgeo:import --dir wenhui/original
+wenhui/rgeo artisan rgeo:admin --file wenhui/admin.geojson
+./scripts/go.sh run ./docs-book/resources/wenhui
+```
+
+导入器应报告 4 个 POI、2 个门址、2 条街道、1 个面、1 条插值段，召回 20 行，区划 5 行、覆盖 329 行。本次实测在专用空库直接执行与迁移命令相同的 `SchemaDDL`，再通过两个导入命令写入。区划使用默认 GCJ02 转换。向第二个空库切换连接后，重复迁移、导入、核验三步，将 `--dir` 改为 `wenhui/linked`。核验程序直接读取环境变量 `RGEO_PG_DSN`，不加载应用的环境文件。
+
+HTTP 复查时将连接指回原库，启动 `wenhui/rgeo serve`，向配置的服务地址发送[第一讲的 GET 请求](01-intro.qmd#response)。本次 HTTP 测试走回环接口，逐米比较直接调用 Go 服务。所有本地测试串行，整个进程组限用半个 CPU 核，以下只报告结果差异，不据此评估生产吞吐量。
+
+## 哪些半径改变了结果 {#results}
+
+```{=html}
+<span id="故意制造三处错误" class="legacy-anchor"></span><span id="那三十个坐标" class="legacy-anchor"></span>
+```
+
+实测两个库分别完成 200 次整数半径比较，关闭插值时均无差异。合并结果相同的连续区间后，得到下表。“入选数”不包含行政回退项。
+
+| 半径（米） | 入选数 | 第一项 | 新进入的对象 |
+|:--|--:|:--|:--|
+| 1–8 | 0 | 拱墅区 | 无 |
+| 9–12 | 1 | 文晖路 2 | 较近的道路 |
+| 13–16 | 2 | 可的 | 可的 |
+| 17–18 | 3 | 全家 | 全家 |
+| 19–43 | 4 | 全家 | 文晖路 1 |
+| 44–57 | 5 | 全家 | 自行车租赁点 |
+| 58–144 | 6 | 全家 | 招商银行 |
+| 145–179 | 8 | 全家 | 两个门牌锚点 |
+| 180–200 | 9 | 全家 | 校园 |
+
+两条路径共用正排数据、几何函数和 `rank.Rank`。一致性验证能检出本样本中因索引、查询或去重产生的差异，无法发现两条路径共用的距离公式错误，也无法发现提取前就丢失的对象。九项样本没有检验 200 项截断，更没有标注“司机最容易找到哪里”。要评价最后一个问题，需要另外采集有明确上车位置与人工判定的样本。
+
+出现差异时先核对对象编号及版本，再对照召回行、去重数和未舍入距离。若实体集合相同，比较重要度、轮廓标志和分数。若多出的都是负编号门址，回到[插值关联](08-api.qmd#duplicates)。这样可以把文晖路请求中每一项的变化定位到具体步骤。
+
+## 带孔多边形的补充实验 {#yard}
+
+```{=html}
+<span id="在-75-米处停一次" class="legacy-anchor"></span>
+```
+
+文晖路样本里的学校只有外环。为单独检查孔洞，保留旧版天井实验。以下是**合成场景**，四个实体与行政分区均为虚构，不参与上面的两库比较。
+
+```{=html}
+<link rel="stylesheet" href="resources/yard/yard.css">
+<div class="yard" data-view="flow" data-label="图 8.1　天井剖面" data-x="0" data-r="15">院心到书亭 6 米，到市场内墙 20 米。</div>
+<script defer src="resources/yard/trace.js"></script>
+<script defer src="resources/yard/yard.js"></script>
+```
+
+院心到书亭 6 米，离市场内墙 20 米。选择 100 米半径，向东移动 5 米，两者均已入选，市场分数超过书亭，但查询点仍在洞内。继续移到 20 米，内环边界按在内处理。图中 241 个位置各配三种半径，共 723 组结果，来自[旧版内存回放程序](resources/yard/replay.go)，它模拟 SQL 的匹配条件，不能用来衡量数据库表现。
+
+::: {.source-note}
+复算依据　[核验程序源码](https://github.com/dontreadthisline/rgeo/blob/main/docs-book/resources/wenhui/probe.go) · [提取入口](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/pipeline/src/rgeo_pipeline/cli.py) · [DataV 来源](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/pipeline/src/rgeo_pipeline/adminfetch.py) · [导入表结构](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/importer/schema.go)
+:::

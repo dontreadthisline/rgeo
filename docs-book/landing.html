@@ -2,70 +2,57 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>坐标的归处 · 反向地理编码八讲</title>
-<meta name="description" content="从一座带天井的市场开始，逐米推算反向地理编码。包含 S2 格子、PostgreSQL 索引、几何判定与 Go 可复现实验。">
-<style>
-*{box-sizing:border-box}html{background:#faf9f5;color:#163e35;font:16px/1.8 system-ui,sans-serif;--pine:#0e6b5c;--rust:#ac421c;--line:#bbcec4;--serif:"Noto Serif CJK SC","Songti SC","STSong",serif}
-body{margin:0}nav,main,footer{max-width:1110px;width:90%;margin:auto}nav,footer{display:flex;align-items:center;gap:1.5rem;font-size:.91rem;padding:1rem 0;border-bottom:1px solid var(--line)}nav a:first-child,footer a:first-child{margin-right:auto}a{color:inherit;text-decoration:none}a:hover{color:var(--rust)}
-header{display:grid;grid-template-columns:43% 57%;align-items:center;padding:clamp(40px,7vw,105px) 0;gap:1rem}h1,h2,h3{font-family:var(--serif);font-weight:600;line-height:1.35;margin:0}h1{font-size:clamp(2.8rem,5vw,4.7rem);letter-spacing:.04em;margin:.7rem 0}h2{font-size:2rem}header p{max-width:23em;line-height:2;margin:1.6rem 0 2.3rem}.cap{color:var(--rust);letter-spacing:.14em;font:500 .85rem/1.5 ui-monospace,monospace}.read{padding:.8rem 1.35rem;background:var(--pine);color:white;border-radius:2px}.read:hover{color:white;background:#11463c}.aside{margin-left:1.4rem;color:var(--pine)}
-figure{margin:0}svg{display:block;width:100%;height:auto}figure label{display:flex;align-items:center;gap:1rem;margin:.45rem auto;font-size:.875rem;max-width:94%}input{min-width:0;flex:1;cursor:ew-resize;accent-color:var(--rust)}output{color:var(--rust);min-width:8em;text-align:right}
-section{border-top:1px solid var(--line);padding:2rem 0 4rem}h2 small{font:400 .9rem system-ui,sans-serif;color:#55726a;margin-left:1rem}ol{padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:0 3rem;margin-top:2rem}li a{display:grid;grid-template-columns:2em auto 1em;column-gap:.75rem;align-items:baseline;padding:1.35rem 0;border-top:1px solid var(--line)}li a span{color:var(--rust);font-family:ui-monospace,monospace}li p{grid-column:2/4;margin:.5rem 0 0;color:#506e64;font-size:.94rem}h3{font-size:1.2rem}footer{border-top:1px solid var(--line);border-bottom:0;padding-block:1.7rem;color:#537268}footer span{font-size:.8rem}a:focus-visible{outline:2px solid var(--rust)}
-@media(max-width:780px){header,ol{grid-template-columns:1fr}header{gap:2.2rem;padding:2.3rem 0}header p{margin:1rem 0 1.7rem}nav{gap:.85rem}nav,footer{font-size:.82rem}h2 small{display:block;margin:.7rem 0}section{padding-bottom:1rem}h1{font-size:2.7rem}li a{padding:.95rem 0}}
-</style>
-<script src="resources/yard/trace.js" defer></script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>反向地理编码 · 杭州文晖路的空间检索与候选排序</title>
+<meta name="description" content="沿杭州文晖路的一次定位，核对 OSM 提取、S2 索引、几何距离、行政区划、候选打分与门址插值。">
+<link rel="stylesheet" href="resources/wenhui/paper.css">
+<link rel="stylesheet" href="resources/wenhui/cover.css">
 </head>
 <body>
-<nav><a href="../map/">← 地图讲义</a><a href="book.html">序</a><a href="#chapters">目录</a><a href="https://github.com/dontreadthisline/rgeo">GitHub ↗</a></nav>
-<main>
-<header>
-<div><div class="cap">RGEO　/　反向地理编码八讲</div>
-<h1>坐标的归处</h1>
-<p>天井里有一间书亭。从院心往东走五米，手机上的地名就换成了市场。再走十五米，才碰到市场的墙。</p>
-<a class="read" href="book.html">从院心出发　→</a><a class="aside" href="05-rank.html">算出换名的位置</a></div>
-<figure>
-<svg viewBox="0 0 540 370" role="img" aria-label="教学市场平面图，四面店铺围成天井。拖动滑块沿东西向移动查询点">
-<defs>
-<pattern id="paper" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M0 20V0H20" stroke="#dfebe4" fill="none"/></pattern>
-<pattern id="wall" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#9abeb0" stroke-width="1"/></pattern>
-</defs>
-<rect width="540" height="340" fill="url(#paper)"/>
-<path d="M20 144V48H96V144ZM20 210H96V298H20ZM470 30H534V148H470ZM470 210H534V320H470Z" fill="#edece4" stroke="#b9c9be"/>
-<path d="M435 0V340" stroke="#ede1c7" stroke-width="31"/><path d="M435 0V340" stroke="#a78045" stroke-dasharray="12 9"/>
-<g transform="translate(267,172)">
-<path d="M-120 -108H120V108H-120ZM-40 -60H40V60H-40Z" fill-rule="evenodd" fill="#d5e8dd" stroke="#126655" stroke-width="2"/>
-<path d="M-120 -108H120V108H-120ZM-109 -95H109V95H-109Z" fill-rule="evenodd" fill="url(#wall)"/>
-<g stroke="#458770" fill="none"><path d="M-120 -60H-40M40 -60H120M-120 60H-40M40 60H120M-40 -108V-60M40 -108V-60M0 -108V-60M-40 60V108M0 60V108M40 60V108M-120 -16H-40M40 -16H120M-120 18H-40M40 18H120"/></g>
-<path d="M-240 0H240" stroke="#7a7569" stroke-dasharray="4 4"/>
-<g fill="#155244" font-size="16" text-anchor="middle"><text x="-80" y="-32">市 场</text><text y="38">天井</text><text x="205" y="-75">东</text><text x="205" y="-53">街</text><text x="135" y="-23" fill="#254988">8 号</text><text x="-12" y="-27" fill="#79462d">书亭</text></g>
-<rect x="132" y="-4" width="8" height="8" fill="#254988"/><rect x="-17" y="-5" width="10" height="10" fill="#79462d"/>
-<g id="here"><circle r="12" fill="#c05124" opacity=".18"/><circle r="5.5" fill="#ba3b11" stroke="white" stroke-width="2"/><path d="M0 10V135" stroke="#ba3b11" stroke-dasharray="3 4"/></g>
+<header><div class="bar">
+<span class="brand"><span class="seal">讲义</span>反向地理编码</span>
+<nav><a href="#syllabus">大纲</a><a href="book.html">开讲</a></nav>
+</div></header>
+<main class="landing">
+<section class="hero">
+<p class="kicker">REVERSE GEOCODING · RGEO · 八讲</p>
+<h1>反向地理编码</h1>
+<p class="sub">杭州文晖路的空间检索与候选排序</p>
+<svg class="cover-art" viewBox="0 0 560 290" role="img" aria-label="杭州文晖路局部平面图。查询点北面有两家便利店，南面有两条同名道路折线。半径十五米只包含可的和一条道路。">
+<defs><pattern id="grid" width="60" height="60" x="40" y="23" patternUnits="userSpaceOnUse"><path d="M60 0H0V60" fill="none" stroke="#ded3b8"/></pattern>
+<clipPath id="window"><rect x="8" y="12" width="544" height="255"/></clipPath></defs>
+<rect x="8" y="12" width="544" height="255" fill="url(#grid)" stroke="#cfc2a2"/>
+<g clip-path="url(#window)" fill="none">
+<path d="M-280.75 339.85L-60.81 280.24L147.89 230.93L237.08 209.75L370.11 178.16L413.35 167.89L689.46 102.27L751.56 87.52M741.62 54.33L681.16 69.48L431.23 132.09L145.85 203.58L87.23 217.66L-80.51 262.99L-287.69 319.87" stroke="#35567f" stroke-width="3"/>
+<circle cx="280" cy="143" r="45" stroke="#9f3828" stroke-dasharray="4 4" stroke-width="1.7" fill="#9f3828" fill-opacity=".04"/>
+<path d="M280 143L286.36 168.38" stroke="#9f3828" stroke-width="2"/>
+<path d="M265.74 106.94L216 72H97M295.90 97.13L336 56H458M280 143L235 144H179" stroke="#887958"/>
 </g>
-<g fill="#365f51" font-size="14"><text x="28" y="29">平面图　01</text><text x="150" y="40">120 米</text><text x="20" y="359">西　−120 m</text><text x="240" y="359">院心 0</text><text x="428" y="359">+120 m　东</text></g>
-<path d="M147 48H387M147 42V54M387 42V54M27 316H507M27 311V321M267 311V321M507 311V321" stroke="#789b8d"/>
+<g fill="#286449"><circle cx="265.74" cy="106.94" r="5"/><circle cx="295.90" cy="97.13" r="5"/></g>
+<circle cx="280" cy="143" r="5" fill="#9f3828"/><circle cx="286.36" cy="168.38" r="4" fill="#35567f"/>
+<g font-size="17"><text x="98" y="64">可的　12.93 m</text><text x="337" y="48">全家　16.18 m</text>
+<text x="180" y="136" fill="#9f3828">查询点</text><text x="355" y="112" fill="#9f3828">r = 15 m</text>
+<text x="381" y="207" fill="#35567f" transform="rotate(-13 381 207)">文 晖 路</text></g>
+<path d="M40 40V78M35 52L40 40 45 52M458 240V246H518V240" stroke="#302a20" stroke-width="1.5" fill="none"/>
+<g font-size="14" text-anchor="middle"><text x="40" y="33">N</text><text x="488" y="236">20 m</text></g>
 </svg>
-<label>向东移动<input aria-label="查询点位置（米）" type="range" min="-120" max="120" value="0"><output aria-live="polite">0 m · 书亭</output></label>
-</figure></header>
-<section id="chapters"><h2>八讲 <small>一条 240 米的横断线，三个检索半径</small></h2><ol>
-<li><a href="01-intro.html"><span>01</span><h3>一张可以用尺量的地图</h3>↗<p>量到街道的垂足，再沿两圈墙找离院心最近的边。</p></a></li>
-<li><a href="06-pipeline.html"><span>02</span><h3>市场在库里占几行</h3>↗<p>把四个对象拆成八条索引记录，检查天井有没有被填平。</p></a></li>
-<li><a href="02-cellkey.html"><span>03</span><h3>把一个格子写进索引</h3>↗<p>拆开 S2 的 64 位编号，给字符串区间找一个短键反例。</p></a></li>
-<li><a href="03-recall.html"><span>04</span><h3>一次检索，两个方向</h3>↗<p>紧贴着东街也会漏查。把垂足、样点和检索圆放到一起。</p></a></li>
-<li><a href="04-admin.html"><span>05</span><h3>墙、天井与区界</h3>↗<p>向东作一条射线。数清穿越的边，再把两个区叠上来。</p></a></li>
-<li><a href="05-rank.html"><span>06</span><h3>两次换名之间</h3>↗<p>解出书亭与市场得分相同的位置，观察越过外墙的一步。</p></a></li>
-<li><a href="08-api.html"><span>07</span><h3>把市场装进本地服务</h3>↗<p>用随书生成器建一座市场，核对两路查询和一次响应。</p></a></li>
-<li><a href="07-diff.html"><span>08</span><h3>逐米检查与三十个地名</h3>↗<p>枚举 723 次查询，找出误差，再读一份真实的道路对照。</p></a></li>
-</ol></section></main>
-<footer><a href="../map/">← 地图讲义</a><span>平面图为合成样本　·　数据来源 <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></span></footer>
-<script>
-document.addEventListener('DOMContentLoaded',()=>{
- const input=document.querySelector('input')
- input.oninput=()=>{
-  const x=Number(input.value)
-  document.getElementById('here').setAttribute('transform','translate('+x*2+' 0)')
-  document.querySelector('output').textContent=x+' m · '+['市场','书亭','东街 8 号','东街'][window.yardData.Frames[x].R[100].Order[0]]
- }
- input.oninput()
-})
-</script>
-</body></html>
+<p class="lead">乘客在文晖路旁选了上车点。最近的道路距定位点 8.72 米，最近的店铺距它 12.93 米。为什么在 100 米内检索时，排在第一位的却是 16.18 米外的另一家店？</p>
+<a class="begin" href="book.html">从一次定位开始　→</a>
+</section>
+<section id="syllabus">
+<h2 id="chapters">全书大纲</h2>
+<a class="row" href="book.html"><b>序</b><strong>样本与证据</strong><span>固定坐标、输入版本和对照条件。</span></a>
+<a class="row" href="01-intro.html"><b>一</b><strong>反查请求与服务结构</strong><span>同一个坐标怎样得到地名和行政归属？</span></a>
+<a class="row" href="06-pipeline.html"><b>二</b><strong>实体提取与离线入库</strong><span>八个源对象和引用节点怎样形成二十条召回记录？</span></a>
+<a class="row" href="02-cellkey.html"><b>三</b><strong>S2 编码与双向检索</strong><span>以同一棵 B 树查找叶子键和较粗的面覆盖。</span></a>
+<a class="row" href="03-recall.html"><b>四</b><strong>点、线、面的距离与精筛</strong><span>从球面夹角和线段投影算出六个合格候选。</span></a>
+<a class="row" href="04-admin.html"><b>五</b><strong>边界判定与行政回退</strong><span>分别移动到校园顶点和拱墅区西界，检查共边取舍。</span></a>
+<a class="row" href="05-rank.html"><b>六</b><strong>距离衰减与候选排序</strong><span>两家店相差多少米时得分相等？</span></a>
+<a class="row" href="08-api.html"><b>七</b><strong>门牌插值与响应语义</strong><span>为什么补一个街名会出现两个相同的推算地址？</span></a>
+<a class="row" href="07-diff.html"><b>八</b><strong>对照实验与复现方法</strong><span>固定九个实体，逐米比较前缀检索与穷举。</span></a>
+</section>
+<footer>
+<p>文晖路局部平面图与样本数据 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · 行政边界取自 DataV</p>
+<p><a href="https://github.com/dontreadthisline/rgeo">源码与复算程序</a>　·　<a href="07-diff.html#yard">旧版天井实验</a>　·　<a href="https://dontreadthisline.github.io/map/">地图项目</a></p>
+</footer>
+</main></body></html>

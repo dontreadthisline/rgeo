@@ -4,10 +4,12 @@ project:
   output-dir: book
   resources: [resources, landing.html]
 book:
-  title: "坐标的归处"
-  subtitle: "一座带天井的市场与反向地理编码"
-  description: "沿一条 240 米的街巷剖面，读懂 OSM、S2、PostgreSQL 与 Go 如何把坐标写成地名。"
+  title: "反向地理编码"
+  subtitle: "杭州文晖路的空间检索与候选排序"
+  description: "从 OpenStreetMap 对象到 PostgreSQL 查询与 Go 服务，复算一处坐标的距离、得分、门牌插值与行政归属。"
   page-navigation: true
+  page-footer:
+    center: "[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [rgeo 源码](https://github.com/dontreadthisline/rgeo)"
   chapters:
     - index.qmd
     - 01-intro.qmd
@@ -20,7 +22,9 @@ book:
     - 07-diff.qmd
 format:
   indigo-atlas-html:
+    toc-title: "本章目录"
     code-copy: true
+    number-sections: true
     include-in-header: [back-to-landing.html, theme-override.html]
     html-math-method:
       method: katex

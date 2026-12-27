@@ -1,58 +1,61 @@
-# 从 PBF 到行 {#sec-pipeline}
+# 市场在库里占几行 {#sec-pipeline}
 
-::: {.callout-important title="本章问题"}
-1.5 GB 的全国 PBF 里有 1.48 亿个节点，16 GB 内存的机器怎么把它抽干净？为什么离线用 Python、在线用 Go，中间用 ndjson 解耦？2,174 万行召回数据入库，内存怎么做到有界？
-:::
+## 从对象到几何
 
-在线链路的全部前提是库里已经有数据。这条离线管线把全国 OSM 抽成实体行，把 DataV 抓成行政边界——全部设计压在一条真实的约束上：**开发机 16 GB 内存**。全国 PBF 解压后节点 1.48 亿、最大 node id 已到 140 亿，任何"全量位置缓存"的抽取姿势（osmium 的 flex_mem / dense 模式）都会当场爆掉。解法是收缩、分片、逐块：
+在 OpenStreetMap 里，一个节点可以标记书亭，一条 way 可以画东街。给围绕天井的市场画轮廓，至少要能区分外墙和内墙。多边形关系里的成员可分别标作 outer 与 inner。墙若分成几段，还得把段拼成环。
 
-```{=html}
-<svg viewBox="0 0 700 200" style="display:block;max-width:660px;margin:10px auto 6px;" role="img" aria-label="离线管线：预收缩、网格分片、抽取、合并、COPY">
-  <defs><marker id="ar6" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#0e6b5c"/></marker></defs>
-  <g stroke="#0e6b5c" stroke-width="1.5" fill="none">
-    <path d="M112 40 H 160" marker-end="url(#ar6)"/><path d="M262 40 H 310" marker-end="url(#ar6)"/>
-    <path d="M455 40 H 503" marker-end="url(#ar6)"/><path d="M588 40 H 620" marker-end="url(#ar6)"/>
-  </g>
-  <g text-anchor="middle" font-family="ui-monospace,Menlo,monospace">
-    <rect x="30" y="24" width="82" height="32" rx="4" fill="#eef4f2" stroke="#0e6b5c"/>
-    <text x="71" y="38" font-size="10.5" fill="#1c2b2d">china.pbf</text><text x="71" y="50" font-size="9" fill="#5f7072">1.5 GB</text>
-    <rect x="162" y="24" width="100" height="32" rx="4" fill="#eef4f2" stroke="#0e6b5c"/>
-    <text x="212" y="38" font-size="10.5" fill="#1c2b2d">tags-filter</text><text x="212" y="50" font-size="9" fill="#5f7072">业务标签收缩</text>
-    <rect x="312" y="24" width="143" height="32" rx="4" fill="#eef4f2" stroke="#0e6b5c"/>
-    <text x="383" y="38" font-size="10.5" fill="#1c2b2d">12 块网格分片</text><text x="383" y="50" font-size="9" fill="#5f7072">单块峰值 ~3 GB</text>
-    <rect x="505" y="24" width="83" height="32" rx="4" fill="#eef4f2" stroke="#0e6b5c"/>
-    <text x="546" y="38" font-size="10.5" fill="#1c2b2d">去重合并</text><text x="546" y="50" font-size="9" fill="#5f7072">ndjson</text>
-    <rect x="622" y="24" width="60" height="32" rx="4" fill="#f6efe7" stroke="#c2410c"/>
-    <text x="652" y="38" font-size="10.5" fill="#7c3a12">COPY</text><text x="652" y="50" font-size="9" fill="#a05a2c">3 分钟</text>
-  </g>
-  <!-- 分片网格 -->
-  <g stroke="#0e6b5c" stroke-width="1.1" fill="rgba(14,107,92,.06)">
-    <rect x="240" y="90" width="120" height="72"/>
-    <path d="M270 90 V162 M300 90 V162 M330 90 V162 M240 114 H360 M240 138 H360"/>
-  </g>
-  <g fill="#c2410c" opacity=".75">
-    <rect x="300" y="90" width="30" height="24"/><rect x="270" y="114" width="30" height="24"/>
-  </g>
-  <text x="300" y="182" font-size="10" fill="#5f7072" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">4×3 网格，重块（橙色）先行抽取</text>
-  <text x="350" y="60" font-size="9.5" fill="#5f7072" text-anchor="middle" font-family="ui-monospace,Menlo,monospace"> </text>
-  <text x="350" y="196" font-size="11.5" fill="#5f7072" text-anchor="middle" font-family="'Kaiti SC','STKaiti',KaiTi,serif">两条独立链路：OSM 走 tags-filter→分片→抽取，DataV 走递归下载→合并，最终都汇成 ndjson</text>
-</svg>
+[提取程序](https://github.com/dontreadthisline/rgeo/blob/main/pipeline/src/rgeo_pipeline/extract.py)读取节点、道路和关系，保存后续装配会用到的道路坐标和标签。遇到多边形关系，将外边界与内边界分别拼合，再从外部区域扣去内区。相减后可能有几个互不相连的部分，故采用三层容器。
+
+```text
+MultiPolygon
+└── 第一片
+    ├── 外环   (−60,−54) (60,−54) (60,54) (−60,54) (−60,−54)
+    └── 内环   (−20,−30) (20,−30) (20,30) (−20,30) (−20,−30)
 ```
 
-**tags-filter 预收缩**是内存可行性的第一关键：只保留带业务标签的对象（POI 标签九类、`highway`、AOI 白名单标签、`type=multipolygon`），纯几何节点流整条排除——POI 与道路的世界不需要那些坐标，1.48 亿节点在进入抽取器之前就过滤掉大半。
+这里仍用米标注。实际文件里每对数均为经度、纬度。市场外接矩形有 $120×108=12\,960$ 平方米，天井占 $40×60=2\,400$ 平方米。拿到数据后先核两项，环数应为二，净面积约为 10,560 平方米。若将两个环各包成一个独立多边形，下游按并集判定，天井会被重新填上。
 
-**网格分片 4×3**是第二关键：经度五刀、纬度三刀切成 12 块 bbox，`osmium extract` 逐块产出子 PBF，单块抽取的位置缓存峰值约 3 GB。分片带来跨块重复（osmium 对跨界对象完整保留），抽取后按 `(osm_type, osm_id)` 全局去重一次，`pois/addrs/streets/aois/interps` 五个 ndjson 就是管线的终点产物。
+## 两种表各管一件事
 
-抽取器本体是 pyosmium 的单遍流式处理：PBF 内 nodes → ways → relations 的顺序保证关系装配可就地完成（way 坐标与标签先攒、relation 到达时 polygonize 装配多环，shapely 负责 outer/inner）；分类规则（POI 九类标签、街道 highway 白名单十五级、AOI 二十四组白名单加 50 km² 面积上限）全部是纯函数，mypy strict 零错误。**街道要求有 name、AOI 只收白名单语义面**——评审 P1#2/P1#3 的数据治理在这里落地，弱语义大片面（居住区、林地）从源头被挡住，无名路不产生对输出无意义的行。
+假设把市场的完整轮廓抄进每个格子。一个形状有一万对坐标，覆盖十六个格子，就会写入十六万对。rgeo 把轮廓集中存一次，格子里只留编号和类型。
 
-## 语言分工与 ndjson 契约
+```{=html}
+<svg class="sheet" viewBox="0 0 580 260" role="img" aria-label="八行倒排索引按类型和编号合并到四行实体，书亭与门牌共用 poi 表">
+<g fill="#e3eee7"><rect x="20" y="40" width="210" height="46"/><rect x="20" y="92" width="210" height="46"/><rect x="20" y="144" width="210" height="94"/></g>
+<g stroke="#286958" fill="none" stroke-width="1.6"><path d="M230 52L307 64H366M230 74L307 64M230 104H366M230 126H366M230 156L307 191H366M230 179L307 191M230 202L307 191M230 225L307 191"/></g>
+<g fill="#19463b" font-size="15"><text x="20" y="22">recall_entity · 8 行</text><text x="365" y="22">实体 · 4 行</text><text x="31" y="58">…32120　　　 1, 3</text><text x="31" y="80">…32131　　　 1, 3</text><text x="31" y="109">书亭的格　　　 1, 1</text><text x="31" y="132">门牌的格　　　 2, 2</text><text x="31" y="171">街道采样点 × 4</text><text x="31" y="204">每行都是　　　 1, 4</text><text x="374" y="69">aoi[1]　　 市场两圈墙</text><text x="374" y="109">poi[1]　　 书亭</text><text x="374" y="132">poi[2]　　 东街 8 号</text><text x="374" y="196">street[1]　东街折线</text></g></svg>
+```
 
-在线 Go、离线 Python 不是口味问题，是被两件生态事实决定的：S2 的多边形能力（S2Polygon、Coverer）只有 Go 官方库完整（Python 的 s2sphere 缺 AOI/行政 covering 所需的关键件）；OSM PBF 解析生态 Python 最成熟（pyosmium 含增量 diff）。于是covering 预计算在 Go 侧的导入命令里完成（`rgeo:import` 负责采样、covering、cellkey），Python 管线只产出几何与属性的 ndjson——**Go 导入器不直接啃 PBF，绕开 Go 侧 OSM 解析的弱项**。ndjson 是两边的契约：一行一实体、五个文件、字段名即 schema。
+图左每行的两个数字依次为 `entity_id` 和 `etype`。三个实体表都可以出现编号 1。按编号合并会把市场、书亭和东街当成同一个东西。入库主键包括格子、编号和类型。查询合并时才去掉格子这一列。
 
-## COPY：有界内存的千万行导入
+| 中间文件 | 表 | 建索引时留下的几何 |
+|:--|:--|:--|
+| pois.ndjson | poi | 点所在的叶格，类型 1 |
+| addrs.ndjson | poi | 同上，类型 2 |
+| aois.ndjson | aoi | 所有环的外接矩形覆盖，类型 3 |
+| streets.ndjson | street | 沿折线等距采样的叶格，类型 4 |
+| interps.ndjson | addr_interp | 供门牌插值单独读取 |
 
-导入器是 Go 侧的 `rgeo:import`：读 ndjson、算 LeafKey / 采样 / covering、写库。全部走 PostgreSQL 的 COPY 协议，`copyBatcher` 攒满 10 万行 flush 一次——内存峰值是行数上限乘行宽的常数，全国 2,174 万召回行导入 3 分钟完成。事务包住全表（drop + create 的全量重建模式），失败即回滚，库里永远只有一份完整数据。
+每行中间文件是一个 JSON 对象。这个算例没有插值段。市场写两个格，街道写四个格，两个点各写一个格。后面用 SQL 数出来应为八行。
 
-行政区侧同构：`rgeo:admin` 读 DataV 合并后的 GeoJSON（363 个文件递归下载、台湾 71000 等 404 自动跳过、流式合并出 3,237 个 feature），GCJ02 转 WGS84、算 L0–12 covering、rings 与 PostGIS geometry 双列写入——8 秒。
+## 给东街每隔八十米打一个记号
 
-管线最后一步是 `rgeo:selftest`（第 7 章）：三个不变式在每个数据集上跑过才算构建完成。`scripts/build-dataset.sh` 把以上全部串成一条命令，冒烟数据集（`make-smoke-data` 合成实体与边界）走通 import → admin → selftest → serve 全链路——第 8 章讲跑通之后的服务接口。
+从南端起算，四个记号的纵坐标依次约为 $-120,-40,40,120$。遇到弯折时，下一段接着上一段的里程算。前段若长 53 米，第二段的第一个记号应在 27 米处。折线结束时保留末点。末点若与上一个记号处在同一叶格，入库时三列主键相同，只留一行。
+
+测试时容易误用这样的断言，线长 240 米一定有四条召回记录。把这条路折回原处，末点会和首点落在同一格。**每个样点都要有键，同一条街的键可以重复。**
+
+## 全国提取时的三笔内存
+
+[构建脚本](https://github.com/dontreadthisline/rgeo/blob/main/scripts/build-dataset.sh)预筛业务标签，切成四列三行的子图，逐块运行提取器。关联节点仍要保留，缺坐标就拼不出道路。各类输出单独按 OSM 对象类型和编号去重。同一对象跨块出现时，先读到的那份会留下。两份残缺的关系不会由这一步自动拼全。
+
+- 提取器保留块内引用的坐标和标签。最大的块通常决定这一段的峰值。
+- 合并器为当前文件类别保留已见编号。输出文件逐行写，编号集合仍随对象数增长。
+- [Go 导入器](https://github.com/dontreadthisline/rgeo/blob/main/internal/importer/entities.go)每个写入器攒到十万行调用一次 COPY。整次导入还持有召回键去重表 `recallSeen` 和街名映射。若有 $U$ 个不同的召回键组合，仅第一张表就需要 $O(U)$ 空间。
+
+早期全国构建约有 2,174 万行召回记录。把 COPY 批次缩小一半，只能减少局部缓冲。若内存紧张，先检查去重表所占的字节数，再决定是否改为分批写暂存表、由数据库按主键去重。
+
+## 版本与重建
+
+街道要求有名字且道路类型在白名单里。普通兴趣点到入库时仍无名会被跳过。门牌可以用街名和号码补名。一个用户熟悉的地名从结果中消失，光看索引还不够，得检查提取、合并、导入三处各有没有这条记录。
+
+本讲对应公开仓库的提取程序。配套小地图从中间文件起步，可以单独检查索引和几何。真实 PBF 的标签是否完整、跨块关系是否闭合，应另用保留源编号的样本验收。

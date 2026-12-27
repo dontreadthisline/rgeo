@@ -1,0 +1,22 @@
+.yard{--pine:#116659;--rust:#b3401b;--ink:#193c3b;background:#f5f4ed;color:var(--ink);margin:1.7rem 0;padding:1rem clamp(.55rem,2vw,1.4rem);border-block:1px solid #a0bab0;font:400 14px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums;max-width:100%;box-sizing:border-box}
+.yard svg{width:100%;height:auto;display:block;margin:auto;max-width:630px}
+.yard .legend,.yard .controls,.yard .xline{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem}
+.yard .legend{justify-content:space-between;font-weight:600;color:var(--pine)}
+.yard button,.yard select{background:transparent;color:var(--pine);border:1px solid #92afa3;border-radius:3px;cursor:pointer;padding:.32rem .58rem;font:inherit}
+.yard button:hover,.yard button[aria-pressed=true]{color:white;background:var(--pine)}
+.yard .xline{flex-wrap:nowrap;gap:1rem;padding:.3rem 0 .8rem}
+.yard input[type=range]{accent-color:var(--rust);min-width:0;flex:1;width:100%;cursor:ew-resize}
+.yard output{font:600 1rem ui-monospace,monospace;color:var(--rust);min-width:7em}
+.yard .note{margin:.75rem 0 .1rem;color:var(--ink);overflow-wrap:anywhere}
+.yard .ledger{margin:.75rem 0 0;border-top:1px solid #bacac0}
+.yard .line{display:grid;grid-template-columns:1.1fr .65fr .85fr 1.4fr;align-items:center;font-size:clamp(12px,2vw,14px);padding:.25rem 0;border-bottom:1px solid #d8dfd6}
+.yard .line span:last-child{background:linear-gradient(to right,#f2d8be var(--w),transparent var(--w));padding-left:.25rem}
+.yard .pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.25rem .75rem;color:var(--pine);font:13px/1.4 ui-monospace,monospace}
+.yard .pairs span{display:block}
+.yard .muted{color:#5b6c67}
+.yard details{margin-top:.55rem}
+.yard summary{cursor:pointer;color:var(--pine);margin-bottom:.25rem}
+.yard .flow{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin:.6rem 0}
+.yard .flow span{background:#dfeae2;padding:.4rem;text-align:center;line-height:1.3}
+.yard .flow strong{display:block;font-size:1.25rem;color:var(--pine)}
+@media(max-width:500px){.yard{font-size:13px}.yard .flow{grid-template-columns:repeat(2,1fr)}.yard button{padding:.26rem .36rem}.yard .xline{gap:.4rem}}

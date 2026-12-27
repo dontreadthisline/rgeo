@@ -18,9 +18,33 @@ cd docs-book
 # 置换后访问 / 即落地页，书从 book.html 进入。
 mv book/index.html book/book.html
 mv book/landing.html book/index.html
-for f in book/*.html; do
-  perl -pi -e 's|href="\./index\.html"|href="./book.html"|g; s|href="index\.html"|href="book.html"|g' "$f"
-done
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+import re
+from urllib.parse import unquote
+
+book = Path('book')
+pages = {}
+for path in book.glob('*.html'):
+    if path.name == 'index.html':
+        continue
+    html = re.sub(r'href="(\./)?index\.html(?=["#])', r'href="\1book.html', path.read_text())
+    path.write_text(html)
+    pages[path.name] = set(re.findall(r'\bid="([^"]+)"', html))
+search = book / 'search.json'
+items = json.loads(search.read_text())
+for item in items:
+    for key in ('href', 'objectID'):
+        if key in item:
+            item[key] = re.sub(r'^(\./)?index\.html(?=#|$)', 'book.html', item[key])
+    path, _, anchor = item['href'].partition('#')
+    ids = pages[path.removeprefix('./')]
+    if anchor and unquote(anchor) not in ids:
+        raise SystemExit(item['href'])
+search.write_text(json.dumps(items, ensure_ascii=False))
+print(f'全部 {len(items)} 个搜索目标有效')
+PYTHON
 
 # ---- 产物验证 ---------------------------------------------------------------
 # 注意: grep 无匹配返回 1，在 pipefail 下会静默杀掉脚本——必须 || true 兜住返回码

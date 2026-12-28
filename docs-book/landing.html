@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>反向地理编码 · 杭州文晖路的空间检索与候选排序</title>
+<title>反向地理编码 · 从市场天井到杭州文晖路</title>
 <meta name="description" content="沿杭州文晖路的一次定位，核对 OSM 提取、S2 索引、几何距离、行政区划、候选打分与门址插值。">
 <link rel="stylesheet" href="resources/wenhui/paper.css">
 <link rel="stylesheet" href="resources/wenhui/cover.css">
@@ -15,9 +15,9 @@
 </div></header>
 <main class="landing">
 <section class="hero">
-<p class="kicker">REVERSE GEOCODING · RGEO · 八讲</p>
+<p class="kicker">rgeo · 八讲</p>
 <h1>反向地理编码</h1>
-<p class="sub">杭州文晖路的空间检索与候选排序</p>
+<p class="sub">从市场天井到杭州文晖路</p>
 <svg class="cover-art" viewBox="0 0 560 290" role="img" aria-label="杭州文晖路局部平面图。查询点北面有两家便利店，南面有两条同名道路折线。半径十五米只包含可的和一条道路。">
 <defs><pattern id="grid" width="60" height="60" x="40" y="23" patternUnits="userSpaceOnUse"><path d="M60 0H0V60" fill="none" stroke="#ded3b8"/></pattern>
 <clipPath id="window"><rect x="8" y="12" width="544" height="255"/></clipPath></defs>
@@ -36,23 +36,23 @@
 <path d="M40 40V78M35 52L40 40 45 52M458 240V246H518V240" stroke="#302a20" stroke-width="1.5" fill="none"/>
 <g font-size="14" text-anchor="middle"><text x="40" y="33">N</text><text x="488" y="236">20 m</text></g>
 </svg>
-<p class="lead">乘客在文晖路旁选了上车点。最近的道路距定位点 8.72 米，最近的店铺距它 12.93 米。为什么在 100 米内检索时，排在第一位的却是 16.18 米外的另一家店？</p>
+<p class="lead">从天井中央往东走，手机上的地名在第五米从书亭换成了市场。走到第二十米才碰到内墙。把候选、距离和分数放到同一张图上，看看两次变化发生在哪里。</p>
 <a class="begin" href="book.html">从一次定位开始　→</a>
 </section>
 <section id="syllabus">
 <h2 id="chapters">全书大纲</h2>
-<a class="row" href="book.html"><b>序</b><strong>样本与证据</strong><span>固定坐标、输入版本和对照条件。</span></a>
-<a class="row" href="01-intro.html"><b>一</b><strong>反查请求与服务结构</strong><span>同一个坐标怎样得到地名和行政归属？</span></a>
-<a class="row" href="06-pipeline.html"><b>二</b><strong>实体提取与离线入库</strong><span>八个源对象和引用节点怎样形成二十条召回记录？</span></a>
-<a class="row" href="02-cellkey.html"><b>三</b><strong>S2 编码与双向检索</strong><span>以同一棵 B 树查找叶子键和较粗的面覆盖。</span></a>
-<a class="row" href="03-recall.html"><b>四</b><strong>点、线、面的距离与精筛</strong><span>从球面夹角和线段投影算出六个合格候选。</span></a>
-<a class="row" href="04-admin.html"><b>五</b><strong>边界判定与行政回退</strong><span>分别移动到校园顶点和拱墅区西界，检查共边取舍。</span></a>
-<a class="row" href="05-rank.html"><b>六</b><strong>距离衰减与候选排序</strong><span>两家店相差多少米时得分相等？</span></a>
-<a class="row" href="08-api.html"><b>七</b><strong>门牌插值与响应语义</strong><span>为什么补一个街名会出现两个相同的推算地址？</span></a>
-<a class="row" href="07-diff.html"><b>八</b><strong>对照实验与复现方法</strong><span>固定九个实体，逐米比较前缀检索与穷举。</span></a>
+<a class="row" href="book.html"><b>序</b><strong>走了五米，地址为什么变了</strong><span>沿天井走到内墙，观察排名和包含关系。</span></a>
+<a class="row" href="01-intro.html"><b>一</b><strong>首选地名和上车点相隔多远</strong><span>同一个坐标怎样得到地名和行政归属？</span></a>
+<a class="row" href="06-pipeline.html"><b>二</b><strong>一家店怎样进入检索表</strong><span>八个源对象和引用节点怎样形成二十条召回记录？</span></a>
+<a class="row" href="02-cellkey.html"><b>三</b><strong>一串前缀怎样同时找店和市场</strong><span>以同一棵 B 树查找叶子键和较粗的面覆盖。</span></a>
+<a class="row" href="03-recall.html"><b>四</b><strong>同一个图钉，三种距离</strong><span>从球面夹角和线段投影算出六个合格候选。</span></a>
+<a class="row" href="04-admin.html"><b>五</b><strong>碰到内墙算不算进了市场</strong><span>分别移动到校园顶点和拱墅区西界，检查共边取舍。</span></a>
+<a class="row" href="05-rank.html"><b>六</b><strong>在第四米和第五米之间</strong><span>两家店相差多少米时得分相等？</span></a>
+<a class="row" href="08-api.html"><b>七</b><strong>有了街名，能推算门牌吗</strong><span>为什么补一个街名会出现两个相同的推算地址？</span></a>
+<a class="row" href="07-diff.html"><b>八</b><strong>如何辨认一次漏查</strong><span>固定九个实体，逐米比较前缀检索与穷举。</span></a>
 </section>
 <footer>
 <p>文晖路局部平面图与样本数据 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · 行政边界取自 DataV</p>
-<p><a href="https://github.com/dontreadthisline/rgeo">源码与复算程序</a>　·　<a href="07-diff.html#yard">旧版天井实验</a>　·　<a href="https://dontreadthisline.github.io/map/">地图项目</a></p>
+<p><a href="https://github.com/dontreadthisline/rgeo">源码与复算程序</a>　·　<a href="07-diff.html#yard">天井回放</a>　·　<a href="https://dontreadthisline.github.io/map/">地图项目</a></p>
 </footer>
 </main></body></html>

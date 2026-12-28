@@ -1,8 +1,16 @@
-# 边界判定与行政回退 {#sec-admin}
+# 碰到内墙算不算进了市场 {#sec-admin}
 
-校园离图钉 179.30 米，检索半径改成 200 米就能看到它，但 `in_contour` 仍为假。拱墅区在 1 米和 200 米两次查询中都出现。前者在问“离这里多远”，后者只问“这里属于哪里”。
+在天井里向东看，先穿过内墙，再穿过外墙。两次穿越说明起点在市场营业区域之外。向东移动到 21 米，眼前只剩外墙。最值得单独测的是恰好 20 米的那一步。
+```{=html}
+<link rel="stylesheet" href="resources/yard/yard.css">
+<div class="yard" data-view="ray" data-label="从 19 米移到 21 米，观察射线" data-x="19" data-r="100"></div>
+<script defer src="resources/yard/trace.js"></script>
+<script defer src="resources/yard/yard.js"></script>
+```
 
-## 从一条水平射线判定包含 {#ray}
+19 米处离墙一米，20 米处落在边上，21 米处进入实体区域。后两个位置到市场的距离都为零。接下来把同一套判定用到文晖路校园和行政边界。
+
+## 先判落边，再数穿越 {#ray}
 
 ```{=html}
 <span id="从天井向东看" class="legacy-anchor"></span><span id="共用端点只数一次" class="legacy-anchor"></span>
@@ -18,7 +26,7 @@ $$
 
 当 $x_\times>x$ 时翻转一次布尔值。一个多边形的所有环共用这个值，因此穿过外环和洞环各一次会回到外部。点恰在任一环上立即返回真。对多多边形的不同成员，任一成员命中即可。这套算法按输入顶点之间的经纬度直线边判断，要求环有效且不跨经度断点。
 
-## 校园南端的三次反查 {#vertex}
+## 贴着校园顶点走三步 {#vertex}
 
 ```{=html}
 <span id="量到折线的最近位置" class="legacy-anchor"></span>
@@ -34,7 +42,9 @@ $$
 
 越过边界时距离连续趋近于零，分数却发生跳变，因为轮廓内的面获得额外乘子。若应用需要显示“已进入校园”，要看包含字段。首项名称在三次反查中根本没有变化。
 
-## 从五个包围框到一条行政链 {#chain}
+## 行政查询怎样排除包围框误报 {#chain}
+
+校园离文晖路的图钉 179.30 米，要扩大半径才能看到。拱墅区的归属在 1 米和 200 米查询中相同。区划查询只依赖图钉位置，半径控制另一条查询路径。
 
 DataV 边界按 GCJ02 导入。导入器逐顶点转为 WGS84，写入供 Go 判定的 `rings` 和供空间数据库使用的 `geometry`。`admin_cell` 记录外包框的 S2 覆盖，允许第 0 至 12 级，不能套用实体索引从第 8 级开始的条件。
 
@@ -50,7 +60,7 @@ DataV 边界按 GCJ02 导入。导入器逐顶点转为 WGS84，写入供 Go 判
 
 解析器缓存区划几何，缺失的记录批量读取。它按区县、市、省逐级做包含测试，各级单独选取，不沿 `parent_code` 强制校验上下级关系。有实测命中才在末尾附加国家常量。若只查到市、省，便只有市、省、国家。
 
-## 两区共边时选谁 {#district}
+## 共边上的点有两个归属时 {#district}
 
 ```{=html}
 <span id="区界恰好穿过天井" class="legacy-anchor"></span>
@@ -74,12 +84,12 @@ DataV 边界按 GCJ02 导入。导入器逐顶点转为 WGS84，写入供 Go 判
 
 同级多命中时，程序对每个成员的外环用鞋带公式求平方度面积，乘以 $111.32^2\cos\bar\varphi$，再对成员求和。$\bar\varphi$ 为该环顶点平均纬度，余弦用弧度。这个近似忽略孔洞面积，拱墅区与西湖区的计算值分别为 99.13 和 312.34 平方千米。它们只用于排序。更换边界精度或把交点经度先舍入，双命中现象都可能消失。
 
-## 没有实体时的返回值 {#fallback}
+## 实体一个也没选中时 {#fallback}
 
 测试点 $q$ 的 1 米查询在索引里仍命中十行，精筛却没有保留任何实体。排序结果为空时，`NamedPlace` 取行政链中第一个非空名称，构造 `type=admin`、`entity_id=0` 的候选。此处名称为“拱墅区”，位置为归一后的查询点，距离为 0，得分为 0.30，等级为 1。
 
 若行政链也为空，名称改为“未知区域”。代码中另有返回 `ADM:` 前缀字符串的 `NamedPlaceID` 函数，当前响应没有使用它。客户端判断回退应读 `type`，不能通过距离为零判断。数据库错误由上层返回失败，不进入这条分支。
 
 ::: {.source-note}
-实现依据　[边界导入](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/importer/admin.go) · [环与面积](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/geo/polygon.go) · [逐级选择](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/admin/resolver.go) · [回退实体](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/fallback/fallback.go)
+实现依据　[边界导入](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/importer/admin.go) · [环与面积](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/geo/polygon.go) · [逐级选择](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/admin/resolver.go) · [回退实体](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/fallback/fallback.go)
 :::

@@ -1,10 +1,33 @@
-# 样本与证据 {#sec-about .unnumbered}
+# 走了五米，地址为什么变了 {#sec-about .unnumbered}
 
-乘客在杭州文晖路旁落下一个图钉。行程单需要一行便于辨认的地名，调度系统还要知道这个点在哪个区。若把地名换成附近商店的名称，司机能否直接把商店坐标当作上车点？
+站在市场的露天天井中央，向西六米有个书亭，向东二十米才是市场的内墙。手机把这里标作“书亭”。向东走五米，名称变成了“市场”。离墙还有十五米，怎么就算进了市场？
 
-这两个点在本例中相距 **16.18 米**。反向地理编码可以为位置选一个显示名称。要判断车辆能否靠边、该走道路哪一侧，还需道路通行与停靠信息。以下八讲只讨论名称、距离与行政归属。
+试试下面这张图。把半径留在 100 米，依次点 **院心、4 米、5 米、洞边**。每次记两个结果，第一名是谁，图钉有没有落在市场里面。
+```{=html}
+<link rel="stylesheet" href="resources/yard/yard.css">
+<div class="yard" data-view="flow" data-label="天井实验 · 沿东西方向移动图钉" data-x="0" data-r="100"></div>
+<script defer src="resources/yard/trace.js"></script>
+<script defer src="resources/yard/yard.js"></script>
+```
 
-## 固定输入 {#fixed}
+在 5 米处，市场得分约 0.724，书亭约 0.708。两者已经换了顺序，图钉依然在天井里。走到 20 米，包含判断才翻转，市场得分一下升到 2。反查结果中的第一名可以用来标注位置。要判断人是否已经进门，还得单独看轮廓。
+
+## 从哪一章读起
+
+| 想核对的问题 | 章节 | 实现位置 |
+|---|---|---|
+| 名称变了，图钉要不要移动？ | [读响应](01-intro.qmd) | `Service.Reverse` |
+| 一家店在库里有几条记录？ | [从地图到表](06-pipeline.qmd) | `internal/importer` |
+| 为什么查到了半径以外的对象？ | [前缀检索](02-cellkey.qmd) | `geo.CoverPrefixes` |
+| 天井中心到市场的距离是多少？ | [按几何量距](03-recall.qmd) | `geo.PointPolygonDistanceMeters` |
+| 墙上的点属于哪边？ | [轮廓与区划](04-admin.qmd) | `geo.PointInMulti` |
+| 为什么偏偏在第五米换名？ | [算交点](05-rank.qmd#yard-score) | `rank.Score` |
+| 路名能不能推算出门牌？ | [门牌插值](08-api.qmd) | `internal/interp` |
+| 如何在本机重放这段路？ | [复算与对照](07-diff.qmd#yard) | `resources/yard/replay.go` |
+
+天井是专门画来检验边界的合成地图。另一组样本取自杭州文晖路，能把返回值追到公开地图上的具体对象。两处场景共用距离与打分代码，坐标、重要度和地址互不混用。
+
+## 文晖路的固定图钉 {#fixed}
 
 ```{=html}
 <span id="沿着线段读" class="legacy-anchor"></span>
@@ -20,7 +43,7 @@
 | $d$ | 点至实体几何的距离，米 | 逐项计算 |
 | $S$ | 用于比较候选的无量纲分数 | 降序 |
 
-## 三种证据 {#sources}
+## 哪些数字可以复算 {#sources}
 
 ```{=html}
 <span id="算例的来源" class="legacy-anchor"></span>
@@ -28,7 +51,7 @@
 
 **数据。** OpenStreetMap 快照头部给出的复制序号为 4999，时间为 2026-12-13 21:20:59 UTC。按[第二讲](06-pipeline.qmd)列出的对象编号保留引用节点。五个行政区划对象来自项目使用的 DataV 边界。地图署名与数据许可见 [OpenStreetMap](https://www.openstreetmap.org/copyright)。
 
-**实现。** 正文的源码链接固定到 [rgeo 204f45b](https://github.com/dontreadthisline/rgeo/tree/204f45b)。读者可以沿着提取器、导入器、数据库查询和服务函数检查每一个数字的含义。书中只对这一版作出实现判断。
+**实现。** 正文的源码链接固定到 [rgeo 35a23ac](https://github.com/dontreadthisline/rgeo/tree/35a23ac)。读者可以沿着提取器、导入器、数据库查询和服务函数检查每一个数字的含义。天井回放可直接在这一版执行。文晖路的数据库与 HTTP 数值沿用 204f45b 的实验记录，复现环境见第八讲。
 
 **实验。** 用两个独立数据库区分原始输入与手工补街名的对照输入。默认服务由 HTTP 调用，开关插值等内部实验直接调用 `Service.Reverse`。[第八讲](07-diff.qmd)给出构建步骤、只读核验程序以及哪些部分共用了代码。
 

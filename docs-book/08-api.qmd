@@ -1,8 +1,10 @@
-# 门牌插值与响应语义 {#sec-api}
+# 有了街名，能推算门牌吗 {#sec-api}
 
-用户想把“文晖路”补成带号码的地址。样本的两个锚点写着 302 和 348，查询点离两者都超过 144 米，离连接两点的线段却仅有 0.125 米。能不能据此显示门牌？先看程序能否找到这条线段。
+天井东面的 8 号是数据里直接放进去的门牌。文晖路的案例换一种问法。我们只知道一条街两端的门牌号码，能不能推断中间的位置应该标几号？
 
-## 一条没有街名的记录 {#join}
+先检查有没有把号码段和街道连起来。即使两个锚点都在，少了这一步，打开插值开关也不会多出地址。
+
+## 有两个锚点，为什么没有街名 {#join}
 
 ```{=html}
 <span id="六张有数据的表" class="legacy-anchor"></span>
@@ -25,7 +27,7 @@ WHERE s.name = $1;
 
 空外键连不到道路，因而原库即使开启插值仍返回六项。在裁出实验样本之前，检查同批区域数据的 `interps.ndjson`，148 条插值记录的街名均为空。这一计数只描述这份提取文件。它既不代表其他地区的覆盖率，也不能说明现场缺少门牌。
 
-## 由锚点反算号码 {#interpolate}
+## 把垂足换成偶数门牌 {#interpolate}
 
 ```{=html}
 <span id="先做一次不访问数据库的计算" class="legacy-anchor"></span>
@@ -62,7 +64,9 @@ $$
 
 `math.Round` 先得到 325。`roundByParity` 遇到偶数段上的奇数，因 $324.984773>325-1$ 而加一，得到 **326**。按最近偶数比较，324 其实更近。此处必须按实现复算，不能把它描述为取最近偶数。另一个风险来自提取器，它用最小值和最大值排列端号，却保留原始端点顺序。若 way 沿号码递减方向绘制，端号和坐标可能错配。本例的原始顺序是递增的。
 
-## 同一门牌为什么出现两次 {#duplicates}
+## 同一个推算值从哪两条路来 {#duplicates}
+
+在手工补街名的对照库里，一条插值段可以被两条同名道路找到。先看合成地址的编号，再数有几条街参与了插值。
 
 ```{=html}
 <span id="一次请求经过的进程" class="legacy-anchor"></span>
@@ -81,7 +85,7 @@ $$
 
 若要改进地址展示，可先将推算号码明确标注为估计值，并按段编号检查重复。若要改进关联本身，还需道路方向、同名街道的空间范围、端号与坐标的配对信息。规避显示重复不足以证明门牌归属正确。
 
-## HTTP 边界和故障 {#http}
+## 空结果、回退和请求错误 {#http}
 
 ```{=html}
 <span id="读一次响应" class="legacy-anchor"></span><span id="接口边界" class="legacy-anchor"></span>
@@ -94,5 +98,5 @@ $$
 连接初始化、实体查询或区划查询报错时，控制器返回 500。插值查询单独失败时，编排层跳过该合成项，仍可能成功返回其他候选。只凭响应里没有门牌，无法区分开关关闭、缺少关联、超出半径和插值查询失败。`GET /healthz` 只回答进程能否响应。
 
 ::: {.source-note}
-实现依据　[插值提取](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/pipeline/src/rgeo_pipeline/extract.py) · [街名关联](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/storage/queries.go) · [取整实现](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/interp/interp.go) · [编排](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/rgeo/service.go) · [HTTP 控制器](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/app/http/controllers/reverse_controller.go)
+实现依据　[插值提取](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/pipeline/src/rgeo_pipeline/extract.py) · [街名关联](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/storage/queries.go) · [取整实现](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/interp/interp.go) · [编排](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/rgeo/service.go) · [HTTP 控制器](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/app/http/controllers/reverse_controller.go)
 :::

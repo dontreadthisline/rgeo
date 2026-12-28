@@ -5,7 +5,7 @@ project:
   resources: [resources, landing.html]
 book:
   title: "反向地理编码"
-  subtitle: "杭州文晖路的空间检索与候选排序"
+  subtitle: "从市场天井到杭州文晖路"
   description: "从 OpenStreetMap 对象到 PostgreSQL 查询与 Go 服务，复算一处坐标的距离、得分、门牌插值与行政归属。"
   page-navigation: true
   page-footer:

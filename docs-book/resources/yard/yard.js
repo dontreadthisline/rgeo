@@ -11,7 +11,7 @@
   root.innerHTML=`<div class="legend"><span>${root.dataset.label}</span><label>半径 <select aria-label="检索半径（米）">${[15,40,100].map(r=>`<option value="${r}" ${r===r0?'selected':''}>${r} 米</option>`).join('')}</select></label></div>
   <svg role="img" aria-label="平面图，东西轴长 240 米。书亭在天井里，8 号门牌在市场东墙外，东街南北延伸。" viewBox="0 0 560 278"></svg>
   <label class="xline"><input type="range" min="-120" max="120" step="1" value="${x0}" aria-label="向东位移（米）"><output></output></label>
-  <div class="controls">${[[0,'院心'],[19,'洞内'],[20,'洞边'],[60,'外墙'],[61,'墙外'],[84,'街心']].map(([x,l])=>`<button type="button" data-x="${x}">${l}</button>`).join('')}</div>
+  <div class="controls">${[[0,'院心'],[4,'4 米'],[5,'5 米'],[19,'洞内'],[20,'洞边'],[60,'外墙'],[61,'墙外'],[84,'街心']].map(([x,l])=>`<button type="button" data-x="${x}">${l}</button>`).join('')}</div>
   <div class="note" aria-live="polite"></div><div class="metrics"></div>`
   const $=q=>root.querySelector(q), range=$('input')
   const render=()=>{

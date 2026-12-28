@@ -1,8 +1,10 @@
-# 对照实验与复现方法 {#sec-diff}
+# 如何辨认一次漏查 {#sec-diff}
 
-如果前缀查询漏掉一家店，按剩余对象计算的分数仍然可能全部正确。要检验召回，先准备一条不读空间索引的路径。文晖路样本足够小，每个半径都可以直接遍历九个对象。
+文晖路样本中，九个实体逐个算一遍就够了。假如索引漏掉可的，全家仍有可能排在首位，单看第一名会误以为查询完全正确。检验时要比完整名单、次序和每一项的分数。
 
-## 两条计算路径 {#oracle}
+想先复现开头的五米，直接跳到[天井回放](#yard)。它只依赖仓库和 Go 工具链。文晖路的核对还需要指定数据快照和隔离数据库。
+
+## 全量计算和索引查询如何对照 {#oracle}
 
 ```{=html}
 <span id="把图上的每一米都查一遍" class="legacy-anchor"></span>
@@ -19,9 +21,9 @@
 
 同一个程序的 `scan` 另行构造查询前缀，以有、无祖先等值条件两种方式调用真实 SQL，得到第三讲的计数。`scan` 用于观察中间结果，不替代服务组的 `Reverse`。程序最后再创建一个允许插值的实例，用于第七讲的对照。
 
-## 固定输入的操作步骤 {#prepare}
+## 固定地图版本与对象编号 {#prepare}
 
-在包含本书的仓库根目录操作。实验使用 Go 1.27.5、PostgreSQL 18.7、PostGIS 3.6.4、osmium 与仓库的 Python 项目。服务和提取逻辑采用 [204f45b](https://github.com/dontreadthisline/rgeo/tree/204f45b) 版本。准备包含指定对象的 `region.osm.pbf` 及项目格式的 DataV `china_admin.geojson`。若使用更新的地图，先比较对象版本与提取计数，不能预期逐位相同。
+在包含本书的仓库根目录操作。原讲义记录的文晖路实验使用 Go 1.27.5、PostgreSQL 18.7、PostGIS 3.6.4、osmium 与仓库的 Python 项目。服务和提取逻辑采用 [204f45b](https://github.com/dontreadthisline/rgeo/tree/204f45b) 版本。准备包含指定对象的 `region.osm.pbf` 及项目格式的 DataV `china_admin.geojson`。若使用更新的地图，先比较对象版本与提取计数，不能预期逐位相同。
 
 用新的工作目录保存每一批数据。`-r` 保留引用。下面的命令假设 `wenhui` 尚不存在。
 
@@ -60,7 +62,7 @@ row["street"] = "文晖路"
 path.write_text(json.dumps(row, ensure_ascii=False) + "\n")
 ```
 
-## 装入隔离数据库 {#database}
+## 只给对照库补一条街名 {#database}
 
 ```{=html}
 <span id="真实数据库里能查什么" class="legacy-anchor"></span>
@@ -76,17 +78,17 @@ wenhui/rgeo artisan rgeo:admin --file wenhui/admin.geojson
 ./scripts/go.sh run ./docs-book/resources/wenhui
 ```
 
-导入器应报告 4 个 POI、2 个门址、2 条街道、1 个面、1 条插值段，召回 20 行，区划 5 行、覆盖 329 行。本次实测在专用空库直接执行与迁移命令相同的 `SchemaDDL`，再通过两个导入命令写入。区划使用默认 GCJ02 转换。向第二个空库切换连接后，重复迁移、导入、核验三步，将 `--dir` 改为 `wenhui/linked`。核验程序直接读取环境变量 `RGEO_PG_DSN`，不加载应用的环境文件。
+导入器应报告 4 个 POI、2 个门址、2 条街道、1 个面、1 条插值段，召回 20 行，区划 5 行、覆盖 329 行。原实验在专用空库直接执行与迁移命令相同的 `SchemaDDL`，再通过两个导入命令写入。区划使用默认 GCJ02 转换。向第二个空库切换连接后，重复迁移、导入、核验三步，将 `--dir` 改为 `wenhui/linked`。核验程序直接读取环境变量 `RGEO_PG_DSN`，不加载应用的环境文件。
 
-HTTP 复查时将连接指回原库，启动 `wenhui/rgeo serve`，向配置的服务地址发送[第一讲的 GET 请求](01-intro.qmd#response)。本次 HTTP 测试走回环接口，逐米比较直接调用 Go 服务。所有本地测试串行，整个进程组限用半个 CPU 核，以下只报告结果差异，不据此评估生产吞吐量。
+HTTP 复查时将连接指回原库，启动 `wenhui/rgeo serve`，向配置的服务地址发送[第一讲的 GET 请求](01-intro.qmd#response)。原实验的 HTTP 测试走回环接口，逐米比较直接调用 Go 服务。所有本地测试串行，整个进程组限用半个 CPU 核，以下只报告结果差异，不据此评估生产吞吐量。
 
-## 哪些半径改变了结果 {#results}
+## 从半径变化定位漏项 {#results}
 
 ```{=html}
 <span id="故意制造三处错误" class="legacy-anchor"></span><span id="那三十个坐标" class="legacy-anchor"></span>
 ```
 
-实测两个库分别完成 200 次整数半径比较，关闭插值时均无差异。合并结果相同的连续区间后，得到下表。“入选数”不包含行政回退项。
+原实验的两个库分别完成 200 次整数半径比较，关闭插值时均无差异。合并结果相同的连续区间后，得到下表。“入选数”不包含行政回退项。
 
 | 半径（米） | 入选数 | 第一项 | 新进入的对象 |
 |:--|--:|:--|:--|
@@ -104,13 +106,23 @@ HTTP 复查时将连接指回原库，启动 `wenhui/rgeo serve`，向配置的�
 
 出现差异时先核对对象编号及版本，再对照召回行、去重数和未舍入距离。若实体集合相同，比较重要度、轮廓标志和分数。若多出的都是负编号门址，回到[插值关联](08-api.qmd#duplicates)。这样可以把文晖路请求中每一项的变化定位到具体步骤。
 
-## 带孔多边形的补充实验 {#yard}
+## 离线重放天井的 723 组结果 {#yard}
+
+在仓库根目录执行下列命令。标准输出保存绘图所需的数据，终端显示部分位置的计算记录。
+
+```sh
+out=$(mktemp)
+./scripts/go.sh run docs-book/resources/yard/replay.go > "$out"
+cmp "$out" docs-book/resources/yard/trace.js
+```
+
+`cmp` 成功时没有输出。若有差异，先分辨索引键、未入选的距离、得分和最终次序。下面把半径调到 15 米，再走一遍院心到内墙的路线。这里市场首先要跨过距离门槛，才有机会和书亭比较分数。
 
 ```{=html}
 <span id="在-75-米处停一次" class="legacy-anchor"></span>
 ```
 
-文晖路样本里的学校只有外环。为单独检查孔洞，保留旧版天井实验。以下是**合成场景**，四个实体与行政分区均为虚构，不参与上面的两库比较。
+文晖路样本的学校只有外环，天井用于单独检验内环。以下是**合成场景**，四个实体与行政分区均为虚构，不参与上面的两库比较。
 
 ```{=html}
 <link rel="stylesheet" href="resources/yard/yard.css">
@@ -119,8 +131,8 @@ HTTP 复查时将连接指回原库，启动 `wenhui/rgeo serve`，向配置的�
 <script defer src="resources/yard/yard.js"></script>
 ```
 
-院心到书亭 6 米，离市场内墙 20 米。选择 100 米半径，向东移动 5 米，两者均已入选，市场分数超过书亭，但查询点仍在洞内。继续移到 20 米，内环边界按在内处理。图中 241 个位置各配三种半径，共 723 组结果，来自[旧版内存回放程序](resources/yard/replay.go)，它模拟 SQL 的匹配条件，不能用来衡量数据库表现。
+院心到书亭 6 米，离市场内墙 20 米。选择 100 米半径，向东移动 5 米，两者均已入选，市场分数超过书亭，但查询点仍在洞内。继续移到 20 米，内环边界按在内处理。图中 241 个位置各配三种半径，共 723 组结果，来自[随书内存回放程序](resources/yard/replay.go)，它模拟 SQL 的匹配条件，不能用来衡量数据库表现。
 
 ::: {.source-note}
-复算依据　[核验程序源码](https://github.com/dontreadthisline/rgeo/blob/main/docs-book/resources/wenhui/probe.go) · [提取入口](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/pipeline/src/rgeo_pipeline/cli.py) · [DataV 来源](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/pipeline/src/rgeo_pipeline/adminfetch.py) · [导入表结构](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/importer/schema.go)
+复算依据　[核验程序源码](https://github.com/dontreadthisline/rgeo/blob/main/docs-book/resources/wenhui/probe.go) · [提取入口](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/pipeline/src/rgeo_pipeline/cli.py) · [DataV 来源](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/pipeline/src/rgeo_pipeline/adminfetch.py) · [导入表结构](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/importer/schema.go)
 :::

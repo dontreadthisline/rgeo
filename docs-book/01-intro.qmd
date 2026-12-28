@@ -1,8 +1,10 @@
-# 反查请求与服务结构 {#sec-intro}
+# 首选地名和上车点相隔多远 {#sec-intro}
 
-同一个上车点，调度程序需要区划码，乘客需要地名，地图需要保留图钉。把三个字段交给一次反查，先看哪一个字段可以随搜索半径改变。
+乘客在文晖路边选了一处上车点。反查首项是全家便利店。地图程序如果把首项的坐标当成乘客的新坐标，图钉会在没有拖动的情况下向东北移动 16.18 米。
 
-## 读一次响应 {#response}
+把请求中的坐标留在原地，旁边再放一个代表首项的点。两个点之间的线，正是本章要核对的距离。
+
+## 响应里有哪几套坐标 {#response}
 
 ```{=html}
 <span id="四个对象三种量法" class="legacy-anchor"></span><span id="给四个对象各写一个函数" class="legacy-anchor"></span>
@@ -22,7 +24,9 @@ GET /v1/reverse?lng=120.15917&lat=30.2832&radius=100&num=10
 
 下文用“文晖路 2”指道路表的第 2 条记录，数字不表示门牌。第一行的 `location` 是 $(120.1592252,30.2833375)$。如果客户端以这对数覆盖 `input`，图钉就从乘客选定的位置移到了店铺。第三行还有一层区别。道路的 `location` 取折线下标为 `len/2` 的顶点，8.72 米却量到最近的投影点。两个坐标的用途要分开。
 
-## 哪些工作可以并行 {#architecture}
+## 地名和区划如何同时计算 {#architecture}
+
+在天井里移动五米，商店和市场的位置都不动，改变的是查询点。文晖路也一样。若要查图钉所在的区，哪一个坐标可以在商店排序之前就交给行政区查询？
 
 ```{=html}
 <span id="从一行答案反推计算顺序" class="legacy-anchor"></span>
@@ -66,7 +70,9 @@ GET /v1/reverse?lng=120.15917&lat=30.2832&radius=100&num=10
 
 行政链按查询点计算一次，复制给每个候选。本例为拱墅区（330105）、杭州市（330100）、浙江省（330000）、中国（100000）。即使商店在区界另一边，读这条链仍只能知道乘客在哪个区。区划查询失败时整体报错，不能把失败当作零命中。
 
-## 坐标系的对照 {#coords}
+## 先确认坐标系，再讨论误差 {#coords}
+
+一次反查看似只差了几个街口，原因也可能早于检索。先记录请求原值和声明的坐标系，再记录进入几何函数的值。
 
 ```{=html}
 <span id="从纸面搬到球面" class="legacy-anchor"></span>
@@ -87,10 +93,10 @@ $$
 
 输入为 $(120.1638534000,30.2808648083)$。后一行的零表示触发了行政回退。声明错误在这个小样本上使全部实体落在半径之外。在完整城市库里也可能返回别的商店，HTTP 成功并不能校正输入类型。
 
-## 从应用字段追到源对象 {#identity}
+## 沿编号找回原始对象 {#identity}
 
 `entity_id=4` 只有结合类型、本次导入和对应实体表才有意义。要核对全家为何得到第一名，先查 `poi.id=4` 对应的 OSM 对象，再看哪一组键使它进入候选。下一讲从这条记录逆向检查提取过程。
 
 ::: {.source-note}
-实现依据　[请求参数](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/app/http/controllers/reverse_controller.go) · [坐标转换](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/coord/gcj02.go) · [并行编排](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/rgeo/service.go) · [代表坐标](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/entity/entity.go)
+实现依据　[请求参数](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/app/http/controllers/reverse_controller.go) · [坐标转换](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/coord/gcj02.go) · [并行编排](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/rgeo/service.go) · [代表坐标](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/entity/entity.go)
 :::

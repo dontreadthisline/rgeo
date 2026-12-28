@@ -1,8 +1,16 @@
-# S2 编码与双向检索 {#sec-cellkey}
+# 一串前缀怎样同时找店和市场 {#sec-cellkey}
 
-给定 $q$ 和 100 米半径，库中哪几行值得取出完整几何？若只查 $q$ 所在格，街对面的店可能在另一个格。把圆盖满仍有一个问题。店铺存的是最细格，校园存的格有时比查询格更粗。
+把天井图的半径设为 15 米，图钉放在院心。市场距你 20 米。先猜一下，能不能在这一轮检索里读到市场的记录？
+```{=html}
+<link rel="stylesheet" href="resources/yard/yard.css">
+<div class="yard" data-view="cells" data-label="蓝格覆盖查询范围，棕格覆盖市场" data-x="0" data-r="100"></div>
+<script defer src="resources/yard/trace.js"></script>
+<script defer src="resources/yard/yard.js"></script>
+```
 
-## 从层级到字符串 {#encoding}
+观察上面的索引行数和精筛数。索引允许多读几行，最终才用实际距离淘汰过远的对象。书亭用一个很细的格子登记，市场却可能用比查询格更粗的格子覆盖。只匹配一个方向的前缀会漏掉其中一种。下面到文晖路核对具体键值。
+
+## 把球面上的格子写成一行字 {#encoding}
 
 ```{=html}
 <span id="面号和路径" class="legacy-anchor"></span><span id="取位与复原" class="legacy-anchor"></span><span id="长度的代价" class="legacy-anchor"></span>
@@ -27,7 +35,7 @@ $$
 
 上表空格仅供分组。三个键共享前 16 个字符。校园还有另一格，不能把一个键当作完整的面。
 
-## 从前缀到半开区间 {#interval}
+## 为什么还要查祖先键 {#interval}
 
 ```{=html}
 <span id="一段字典序" class="legacy-anchor"></span>
@@ -60,7 +68,7 @@ $$
 
 实现把每个前缀自身及其祖先截到第 8 级，合并去重，再把等值条件与所有区间用 `OR` 连接。第 8 级来自面覆盖入库的最小级别。若导入允许更粗的格，查询的截断条件也要一并改动。
 
-## 为什么先查 180 米 {#cover}
+## 半径一百米，先向外多找八十米 {#cover}
 
 道路只在样点上有键。设 $u$ 为道路上距 $q$ 最近的点，$v$ 为它沿线相邻的采样点。若采样弧长与检索使用同一度量，且每一段弧长不超过 $s$，则
 
@@ -78,7 +86,9 @@ $$
 
 再限制到 $[12,17]$。查询用角半径 $\rho/R$ 的球冠，覆盖级别在 $L-2$ 至 $L$ 之间，目标格数 8。此处 $\rho=180$，$L=16$，实际得到 8 个前缀。覆盖格数受最小层级约束，不能把目标值理解为 SQL 行数上限。
 
-## 直接比较两种查询 {#scan}
+## 怎样查出漏掉的是哪一行 {#scan}
+
+先把等值匹配关掉，再用同样的坐标和半径打开。若只在小半径下多出一行，不能据此推断大半径的两种查法也总是等价。
 
 ```sql
 SELECT cellkey, entity_id, etype
@@ -102,5 +112,5 @@ WHERE (cellkey >= $1 AND cellkey < $2)
 设前缀数为 $P$，去重后的等值键数为 $A$，表长 $M$，返回 $H$ 行。在分别走 B 树索引的模型下，定位与读行的量级为 $O((P+A)\log M+H)$。实际 PostgreSQL 可改用顺序扫描或位图扫描，尤其这张样本表只有 20 行。服务还需 $O(H)$ 空间接收结果与去重，之后才取完整几何。
 
 ::: {.source-note}
-实现依据　[键的编码](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/geo/cellkey.go) · [球冠和矩形覆盖](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/geo/cover.go) · [参数与去重](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/recall/recall.go) · [SQL 构造](https://github.com/dontreadthisline/rgeo/blob/204f45b82d63827de2d4c9ab6d7d2c9b45a84a20/internal/storage/queries.go)
+实现依据　[键的编码](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/geo/cellkey.go) · [球冠和矩形覆盖](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/geo/cover.go) · [参数与去重](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/recall/recall.go) · [SQL 构造](https://github.com/dontreadthisline/rgeo/blob/35a23acb01114557a5272128f1b02558c6665367/internal/storage/queries.go)
 :::

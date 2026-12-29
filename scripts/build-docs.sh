@@ -34,7 +34,7 @@ for path in book.glob('*.html'):
     pages[path.name] = set(re.findall(r'\bid="([^"]+)"', html))
 search = book / 'search.json'
 items = json.loads(search.read_text())
-for name in ('book', '01-intro', '06-pipeline', '02-cellkey', '03-recall', '04-admin', '05-rank', '08-api', '07-diff'):
+for name in ('book', 'problem', '03-recall', '04-admin', '05-rank', '06-pipeline', '02-cellkey', 'retrieval', '08-api', 'architecture', '01-intro', '07-diff'):
     if name + '.html' not in pages:
         raise SystemExit(f'缺少章节 {name}')
 if not any(item['href'] in ('index.html', './index.html') for item in items):
@@ -54,8 +54,8 @@ PYTHON
 # ---- 产物验证 ---------------------------------------------------------------
 # 注意: grep 无匹配返回 1，在 pipefail 下会静默杀掉脚本——必须 || true 兜住返回码
 pages=$({ ls book/*.html 2>/dev/null || true; } | wc -l | tr -d ' ')
-if [ "$pages" -ne 10 ]; then
-  echo "错误: 预期 10 个页面（落地 + book 首页 + 8 章），实际 $pages" >&2
+if [ "$pages" -ne 13 ]; then
+  echo "错误: 预期 13 个页面（落地 + book 首页 + 11 章），实际 $pages" >&2
   exit 1
 fi
 echo "页面数: $pages ✓（入口置换完成：/ 即落地页）"

@@ -1,1 +1,68 @@
+<style>
+:root {
+  --ia-bg: #faf9f6;
+  --ia-panel: #f5f4ef;
+  --ia-accent: #0e6b5c;
+  --ia-accent-deep: #0a5246;
+  --ia-border: rgba(14, 107, 92, .18);
+  --gen-font-serif: "Noto Serif SC", "Songti SC", "STSong", "Source Han Serif SC", serif;
+}
+body, .quarto-body, main.content, #quarto-sidebar {
+  background: var(--ia-bg);
+}
+main.content {font-family:var(--gen-font-serif); line-height:1.95}
+main.content :is(h1,h2,h3), #quarto-sidebar .sidebar-title {
+  font-family: var(--gen-font-serif) !important;
+  font-weight: 600;
+  letter-spacing: .025em;
+  line-height: 1.5;
+}
+main.content h2 {border-bottom:1px solid var(--ia-border);padding-bottom:.35em}
+main.content :is(td,th) {font-variant-numeric:tabular-nums}
+main.content pre {line-height:1.7}
+main.content pre:not(.sourceCode) {
+  background:var(--ia-panel); border-left:2px solid var(--ia-accent);
+  padding:.9rem 1rem; font-size:.88em; overflow:auto;
+}
+a[href]:any-link {text-decoration:none !important}
+main.content a, .quarto-title-breadcrumbs a {color:var(--ia-accent)}
+main.content a:hover {color:var(--ia-accent-deep)}
+div.sourceCode {border-left:2px solid var(--ia-accent)}
+code span.kw {color:var(--ia-accent-deep) !important}
+/* ---- 侧栏：纸色底 + 描边分隔（对齐落地页 nav，不用彩色面板） ---- */
+#quarto-sidebar .active,
+#quarto-sidebar .sidebar-link > .sidebar-text:focus,
+#quarto-sidebar a.sidebar-link:hover {
+  color: var(--ia-accent) !important;
+}
+#quarto-sidebar {
+  background-color: var(--ia-bg) !important;
+  border-right: 1px solid var(--ia-border);
+}
+
+/* ---- 版心放宽：正文列 50rem -> 55rem，两侧留白收窄 ---- */
+@media (min-width: 992px) {
+  #quarto-content > main.content,
+  #quarto-content > .page-navigation,
+  #quarto-content > #quarto-sidebar-glass {
+    max-width: 55rem !important;
+  }
+
+  /* 展开目录时，给伸入正文的 16px 把手留出间距。 */
+  body:not(.gen-reading) #quarto-content > main.content,
+  body:not(.gen-reading) #quarto-content > .page-navigation {
+    box-sizing: border-box;
+    padding-inline: 24px;
+  }
+}
+
+/* ---- 页脚 ---- */
+.quarto-footer {
+  border-top: 1px solid var(--ia-border);
+}
+.quarto-footer .footer-content {
+  font-family: var(--gen-font-serif);
+  color: var(--dim, #5f7072);
+}
+</style>
 <link rel="stylesheet" href="resources/wenhui/paper.css">

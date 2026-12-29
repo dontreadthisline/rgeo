@@ -1,0 +1,91 @@
+# 候选召回与完整性
+
+一条道路明明穿过查询圆，为什么扫描不到它？以下各步都可能改变答案。导入时，道路被离散为若干样点。检索时，查询圆被一组球面格子覆盖。一个对象可以对应多条索引记录。最后，还要恢复完整几何，重新计算距离。要检验索引是否漏掉实体，须先区分这四步。
+
+## 采样间距与查询半径
+
+沿用[第一章](problem.qmd)的直路。把样点改放在中点东西各 40 米处，间距为 80 米。查询点在中点以北 8 米，距最近样点为 $\sqrt{40^2+8^2}\approx 40.79$ 米。道路在 10 米半径内，但只查 10 米内的样点仍可能漏掉整条路。
+
+```{=html}
+<figure class="plate">
+<svg viewBox="0 0 480 215" role="img" aria-label="半径十米时两个样点都在圆外。半径扩展到五十米后两个样点都在圆内。">
+<g stroke-width="1.8" fill="none"><path d="M22 114H458" stroke="#146b59" stroke-width="3"/>
+<circle cx="240" cy="100" r="90" stroke="#35567f" stroke-dasharray="5 4"/>
+<circle cx="240" cy="100" r="18" stroke="#b64420"/>
+<path d="M168 114L240 100V114M240 100L312 114" stroke="#78694b"/>
+<path d="M168 133V139H312V133" stroke="#78694b"/></g>
+<g fill="#146b59"><circle cx="168" cy="114" r="5"/><circle cx="312" cy="114" r="5"/></g><circle cx="240" cy="100" r="4" fill="#b64420"/>
+<g font-size="16" text-anchor="middle"><text x="240" y="70">q</text><text x="240" y="161">80 m</text><text x="168" y="99">A</text><text x="312" y="99">B</text><text x="377" y="51" fill="#35567f">50 m</text><text x="95" y="163" fill="#b64420">10 m</text></g>
+<path d="M350 48L313 48 M125 158L225 110" fill="none" stroke="#78694b"/>
+</svg>
+<figcaption><b>图 7.1</b>扩大样点搜索范围可以找到道路记录。决定道路是否入选时，仍比较原始半径和垂距。图中虚线圆示例采用半个采样间距的余量。</figcaption>
+</figure>
+```
+
+设 $u$ 为道路上距 $q$ 最近的位置，$v$ 为沿道路距 $u$ 最近的样点。若首尾端点也被保留，相邻样点间的弧长至多为 $s$，则沿路从 $u$ 到 $v$ 至多走 $s/2$。再假设采样和查询使用同一种度量，且直线距离不超过沿线弧长，便有
+
+$$
+\delta(q,v)\le\delta(q,u)+\delta(u,v)\le r+\frac{s}{2}.
+$$
+
+因此在这个模型下，用 $r+s/2$ 检索样点已足够。实际服务用 $r+s$。在文晖路实验中，$r=100$、$s=80$，扫描半径为 180 米。样点由道路首点附近的平面坐标生成，精筛使用查询点附近的局部平面，球冠则采用球面角距。上面的证明没有给出三种度量之间的统一误差界。若改变采样间距、跨纬度范围或坐标系，应在相应数据上重做对照。
+
+## 三类几何的召回条件
+
+**点。** 若实体在球冠内，覆盖球冠的单元应包含该点。索引保存点的叶键，查询前缀命中该叶键即可。格边上的点还取决于建键和构造覆盖时对公共边的处理。
+
+**线。** 只要有一个样点命中，就能通过道路编号取回整条折线。上面的不等式给出了在同一度量下找到这样一个样点的充分条件。检索到一条道路后，计算最近点时必须遍历它的所有线段。最接近查询点的样点不保证就在最近的那一段上。
+
+**面。** 面和查询圆相交时，只要面覆盖与查询覆盖都保留交点所属的同一条 S2 单元路径，两个键就互为前缀，或完全相等。较粗的键可能在任一边，因此既要扫后代区间，又要查祖先。面以外包框建立覆盖，框内的孔洞和凹入部分仍可能被读到，最后由包含判定和边界距离排除。对恰好相切或共边的情况，应以实际覆盖与几何实现做边界测试。
+
+## 从索引行恢复实体
+
+::: {#alg-recall}
+### 混合层级检索与几何精筛
+
+输入　查询点 $q$、半径 $r$、采样间距 $s$、面索引最粗层级 $L_0$。\
+输出　按类型与编号去重的半径内集合，尚未按距离截断。
+
+$$
+\begin{array}{rl}
+1 & P\leftarrow\mathrm{Cover}(q,r+s)\\
+2 & A\leftarrow\varnothing,\quad I\leftarrow\varnothing\\
+3 & \mathbf{for}\;p\in P\;\mathbf{do}\\
+4 & \quad I\leftarrow I\cup\{[p,\mathrm{NextKey}(p))\}\\
+5 & \quad A\leftarrow A\cup\mathrm{Ancestors}(p,L_0)\\
+6 & H\leftarrow\mathrm{Scan}(I,A)\\
+7 & B\leftarrow\{(h.\mathrm{type},h.\mathrm{id}):h\in H\}\\
+8 & C\leftarrow\varnothing\\
+9 & \mathbf{for}\;e\in\mathrm{FetchByType}(B)\;\mathbf{do}\\
+10 & \quad(d,b)\leftarrow\mathrm{Measure}(q,G_e)\\
+11 & \quad\mathbf{if}\;d\le r\;\mathbf{then}\; C\leftarrow C\cup\{(e,d,b)\}\\
+12 & \mathbf{return}\; C
+\end{array}
+$$
+:::
+
+第 6 行的区间与等值条件取并集。第 7 行先去重，因而一条道路即使有六个样点命中，也只需取一次折线。第 11 行改回 $r$。若把扩大后的半径一直沿用到这一步，文晖路样本的两个门牌锚点和校园都会被错误保留。
+
+## 文晖路的中间结果
+
+| 阶段 | 记录数 | 计数单位 |
+|:--|--:|:--|
+| 数据导入 | 20 | 六条点记录、十二条道路样点记录、两条校园覆盖记录 |
+| 查询扫描 | 19 | 少一条校园覆盖记录 |
+| 按类型和编号去重 | 9 | 六个点、两条道路、一个校园 |
+| 按 100 米筛选 | 6 | 四个点、两条道路 |
+| 按距离保留前 200 项 | 6 | 本例未触发截断 |
+
+若 $H$ 条索引记录对应 $U>0$ 个实体，精筛后剩下 $n$ 个，$H/U$ 反映同一实体平均命中了几行，$n/U$ 反映取回的几何中有多少实际合格。这里两者分别约为 2.11 和 66.7%。它们都不能回答“漏掉了几个”。若索引从未读到一个合格对象，这三个计数里就没有它。
+
+以[第一章](problem.qmd)的全量结果 $C_r$ 为参照，索引找回的对象集合为 $B$。当 $C_r$ 非空时，召回率为
+
+$$
+\mathrm{Recall}=\frac{|C_r\cap B|}{|C_r|}.
+$$
+
+本例九个对象全部读到，六个合格对象都在其中，召回率为 100%。若把数据量扩大到全市，不能从这九个对象外推召回率。[第十一章](07-diff.qmd)将固定数据版本，逐米改变半径，检查完整名单和排序。
+
+::: {.source-note}
+实现依据　[采样与量距](https://github.com/dontreadthisline/rgeo/blob/35a23ac/internal/geo/distance.go) · [查询与截断](https://github.com/dontreadthisline/rgeo/blob/35a23ac/internal/recall/recall.go) · [检索 SQL](https://github.com/dontreadthisline/rgeo/blob/35a23ac/internal/storage/queries.go)
+:::

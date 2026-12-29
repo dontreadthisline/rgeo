@@ -1,58 +1,112 @@
-<!doctype html>
-<html lang="zh-CN">
+<!DOCTYPE html>
+<html lang="zh">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>反向地理编码 · 从市场天井到杭州文晖路</title>
-<meta name="description" content="沿杭州文晖路的一次定位，核对 OSM 提取、S2 索引、几何距离、行政区划、候选打分与门址插值。">
-<link rel="stylesheet" href="resources/wenhui/paper.css">
-<link rel="stylesheet" href="resources/wenhui/cover.css">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>反向地理编码 · rgeo</title>
+<meta name="description" content="从坐标到地名的空间查询，推导点线面距离、候选排序、S2 前缀检索和门牌插值。">
+<style>
+:root {
+  --ink: #1c2b2d; --dim: #5f7072; --faint: #9aa8a9;
+  --accent: #0e6b5c; --accent-deep: #0a5246; --signal: #c2410c;
+  --panel: #eef4f2; --border: rgba(14,107,92,.18);
+  --paper: #faf9f6;
+  --serif: "Noto Serif SC","Songti SC","STSong",Georgia,serif;
+  --kai: "Kaiti SC","STKaiti",KaiTi,"Xingkai SC",serif;
+  --sans: -apple-system,"PingFang SC","Noto Sans SC",sans-serif;
+  --mono: ui-monospace,"SF Mono",Menlo,monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body { background: var(--paper); color: var(--ink); font-family: var(--sans); line-height: 1.9; }
+.wrap { max-width: 1000px; margin: 0 auto; padding: 0 28px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { color: var(--accent-deep); }
+
+/* ---------- nav ---------- */
+nav { position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+  background: rgba(250,249,246,.93); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border); }
+nav .bar { max-width: 1000px; margin: 0 auto; padding: 12px 28px;
+  display: flex; align-items: baseline; gap: 18px; }
+nav .brand { font-family: var(--kai); font-size: 21px; color: var(--ink); }
+nav .brand b { color: var(--accent); font-weight: 600; }
+nav .links { margin-left: auto; display: flex; gap: 22px; font-size: 13.5px; }
+nav .links a { color: var(--dim); }
+nav .links a:hover { color: var(--accent); }
+
+.cta-link { font-family: var(--serif); font-style: italic; font-size: 18px;
+  color: var(--ink); border-bottom: 1px solid transparent; padding-bottom: 2px;
+  transition: border-color .2s, color .2s; }
+.cta-link:hover { border-bottom-color: transparent; color: var(--accent-deep); }
+.chapters h2 { font-family: var(--serif); font-size: 33px;
+  font-weight: 600; text-align: center; margin-bottom: 14px; }
+.chap-list { max-width: 720px; margin: 30px auto 0; }
+.chap { display: flex; align-items: baseline; gap: 20px;
+  padding: 15px 10px; border-bottom: 1px solid var(--border);
+  transition: background .18s, padding-left .18s; }
+.chap:hover { background: var(--panel); padding-left: 22px; }
+.chap .no { font: 600 13px var(--mono); color: var(--signal);
+  letter-spacing: 1.5px; min-width: 54px; }
+.chap .t { font-family: var(--serif); font-size: 19px; font-weight: 600; }
+.chap .d { margin-left: auto; color: var(--faint); font-size: 13px;
+  text-align: right; }
+/* ---------- footer ---------- */
+footer { border-top: 1px solid var(--border); padding: 34px 0 46px; }
+footer .wrap { display: flex; gap: 26px; flex-wrap: wrap; font-size: 13.5px;
+  color: var(--dim); }
+footer .sp { margin-left: auto; font-family: var(--kai); color: var(--faint); }
+
+@media(max-width:620px){.chap .d,nav .links a:last-child{display:none}.chap{gap:8px}.chap .t{font-size:16px}}
+
+.folio{display:grid;grid-template-columns:1fr 1.14fr;gap:48px;align-items:center;padding:105px 32px 56px}
+.folio h1{font:500 clamp(32px,4.3vw,58px)/1.5 var(--kai);margin:20px 0}
+.folio .tag{font:13px var(--mono);letter-spacing:.12em;color:var(--accent)}
+.folio p{text-wrap:pretty;font:18px/2 var(--serif);margin-bottom:24px}
+
+.folio .jump{display:flex;flex-wrap:wrap;gap:18px}
+.chapters{padding:64px 24px}.chap .d{color:var(--dim)}
+@media(max-width:840px){.folio{grid-template-columns:1fr;gap:26px;padding:85px 20px 0}.folio h1{margin:10px 0}.folio p{font-size:16px}}
+.folio h1,.chap .t,nav .brand{font-family:var(--serif)}.folio h1{font-weight:650;letter-spacing:.035em}.folio figure{min-width:0}.folio figcaption{font:14px/1.8 var(--serif);color:var(--dim);margin:12px 10px}.folio svg{display:block;width:100%}.folio{gap:32px}.chap .t{font-weight:600}.chap .no{font-family:var(--mono)}@media(max-width:620px){.chap .t{font-size:15px}.folio p{margin-bottom:14px}.folio figure{max-width:460px;margin:auto}}
+</style>
 </head>
 <body>
-<header><div class="bar">
-<span class="brand"><span class="seal">讲义</span>反向地理编码</span>
-<nav><a href="#syllabus">大纲</a><a href="book.html">开讲</a></nav>
-</div></header>
-<main class="landing">
-<section class="hero">
-<p class="kicker">rgeo · 八讲</p>
+<nav><div class="bar"><a class="brand" href="../map/">地图讲义</a><div class="links"><a href="book.html">概述</a><a href="#chapters">目录</a><a href="https://github.com/dontreadthisline/rgeo">GitHub</a></div></div></nav>
+<main><section class="folio wrap"><div><div class="tag">RGEO　/　算法与系统设计</div>
 <h1>反向地理编码</h1>
-<p class="sub">从市场天井到杭州文晖路</p>
-<svg class="cover-art" viewBox="0 0 560 290" role="img" aria-label="杭州文晖路局部平面图。查询点北面有两家便利店，南面有两条同名道路折线。半径十五米只包含可的和一条道路。">
-<defs><pattern id="grid" width="60" height="60" x="40" y="23" patternUnits="userSpaceOnUse"><path d="M60 0H0V60" fill="none" stroke="#ded3b8"/></pattern>
+<p>同一个上车点，离道路不到 9 米，离两家便利店分别约 13 米和 16 米。地图为什么用较远的那家店标注位置？</p>
+<p>在文晖路的九个对象中，逐一量距就能找齐半径内的候选。换成全城地图，怎样省去逐条道路量距的开销，又不漏掉附近的地名？</p>
+<div class="jump"><a class="cta-link" href="book.html">阅读概述 →</a><a class="cta-link" href="problem.html">全量枚举 →</a><a class="cta-link" href="architecture.html">系统架构 →</a></div></div>
+<figure><svg class="cover-art" fill="#273b40" viewBox="0 0 560 290" role="img" aria-label="杭州文晖路局部平面图。查询点北面有两家便利店，南面有两条同名道路折线。半径十五米只包含可的和一条道路。">
+<defs><pattern id="grid" width="60" height="60" x="40" y="23" patternUnits="userSpaceOnUse"><path d="M60 0H0V60" fill="none" stroke="#dbe7e2"/></pattern>
 <clipPath id="window"><rect x="8" y="12" width="544" height="255"/></clipPath></defs>
 <rect x="8" y="12" width="544" height="255" fill="url(#grid)" stroke="#cfc2a2"/>
 <g clip-path="url(#window)" fill="none">
 <path d="M-280.75 339.85L-60.81 280.24L147.89 230.93L237.08 209.75L370.11 178.16L413.35 167.89L689.46 102.27L751.56 87.52M741.62 54.33L681.16 69.48L431.23 132.09L145.85 203.58L87.23 217.66L-80.51 262.99L-287.69 319.87" stroke="#35567f" stroke-width="3"/>
-<circle cx="280" cy="143" r="45" stroke="#9f3828" stroke-dasharray="4 4" stroke-width="1.7" fill="#9f3828" fill-opacity=".04"/>
-<path d="M280 143L286.36 168.38" stroke="#9f3828" stroke-width="2"/>
+<circle cx="280" cy="143" r="45" stroke="#b64420" stroke-dasharray="4 4" stroke-width="1.7" fill="#b64420" fill-opacity=".04"/>
+<path d="M280 143L286.36 168.38" stroke="#b64420" stroke-width="2"/>
 <path d="M265.74 106.94L216 72H97M295.90 97.13L336 56H458M280 143L235 144H179" stroke="#887958"/>
 </g>
-<g fill="#286449"><circle cx="265.74" cy="106.94" r="5"/><circle cx="295.90" cy="97.13" r="5"/></g>
-<circle cx="280" cy="143" r="5" fill="#9f3828"/><circle cx="286.36" cy="168.38" r="4" fill="#35567f"/>
+<g fill="#096456"><circle cx="265.74" cy="106.94" r="5"/><circle cx="295.90" cy="97.13" r="5"/></g>
+<circle cx="280" cy="143" r="5" fill="#b64420"/><circle cx="286.36" cy="168.38" r="4" fill="#35567f"/>
 <g font-size="17"><text x="98" y="64">可的　12.93 m</text><text x="337" y="48">全家　16.18 m</text>
-<text x="180" y="136" fill="#9f3828">查询点</text><text x="355" y="112" fill="#9f3828">r = 15 m</text>
+<text x="180" y="136" fill="#b64420">查询点</text><text x="355" y="112" fill="#b64420">r = 15 m</text>
 <text x="381" y="207" fill="#35567f" transform="rotate(-13 381 207)">文 晖 路</text></g>
 <path d="M40 40V78M35 52L40 40 45 52M458 240V246H518V240" stroke="#302a20" stroke-width="1.5" fill="none"/>
 <g font-size="14" text-anchor="middle"><text x="40" y="33">N</text><text x="488" y="236">20 m</text></g>
 </svg>
-<p class="lead">从天井中央往东走，手机上的地名在第五米从书亭换成了市场。走到第二十米才碰到内墙。把候选、距离和分数放到同一张图上，看看两次变化发生在哪里。</p>
-<a class="begin" href="book.html">从一次定位开始　→</a>
+<figcaption>杭州文晖路。半径 15 米的圆内有一家便利店和一段道路。半径扩大到 17 米，另一家便利店也会入选。</figcaption></figure>
 </section>
-<section id="syllabus">
-<h2 id="chapters">全书大纲</h2>
-<a class="row" href="book.html"><b>序</b><strong>走了五米，地址为什么变了</strong><span>沿天井走到内墙，观察排名和包含关系。</span></a>
-<a class="row" href="01-intro.html"><b>一</b><strong>首选地名和上车点相隔多远</strong><span>同一个坐标怎样得到地名和行政归属？</span></a>
-<a class="row" href="06-pipeline.html"><b>二</b><strong>一家店怎样进入检索表</strong><span>八个源对象和引用节点怎样形成二十条召回记录？</span></a>
-<a class="row" href="02-cellkey.html"><b>三</b><strong>一串前缀怎样同时找店和市场</strong><span>以同一棵 B 树查找叶子键和较粗的面覆盖。</span></a>
-<a class="row" href="03-recall.html"><b>四</b><strong>同一个图钉，三种距离</strong><span>从球面夹角和线段投影算出六个合格候选。</span></a>
-<a class="row" href="04-admin.html"><b>五</b><strong>碰到内墙算不算进了市场</strong><span>分别移动到校园顶点和拱墅区西界，检查共边取舍。</span></a>
-<a class="row" href="05-rank.html"><b>六</b><strong>在第四米和第五米之间</strong><span>两家店相差多少米时得分相等？</span></a>
-<a class="row" href="08-api.html"><b>七</b><strong>有了街名，能推算门牌吗</strong><span>为什么补一个街名会出现两个相同的推算地址？</span></a>
-<a class="row" href="07-diff.html"><b>八</b><strong>如何辨认一次漏查</strong><span>固定九个实体，逐米比较前缀检索与穷举。</span></a>
-</section>
-<footer>
-<p>文晖路局部平面图与样本数据 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · 行政边界取自 DataV</p>
-<p><a href="https://github.com/dontreadthisline/rgeo">源码与复算程序</a>　·　<a href="07-diff.html#yard">天井回放</a>　·　<a href="https://dontreadthisline.github.io/map/">地图项目</a></p>
-</footer>
-</main></body></html>
+<section class="chapters wrap" id="chapters"><h2 id="syllabus">目录</h2><div class="chap-list">
+<a href="problem.html"><div class="chap"><span class="no">01</span><span class="t">空间查询与全量枚举</span><span class="d">半径约束与参考集合</span></div></a>
+<a href="03-recall.html"><div class="chap"><span class="no">02</span><span class="t">点、线、面的距离计算</span><span class="d">球面距离与折线投影</span></div></a>
+<a href="04-admin.html"><div class="chap"><span class="no">03</span><span class="t">多边形包含与行政归属</span><span class="d">内环、共边与行政链</span></div></a>
+<a href="05-rank.html"><div class="chap"><span class="no">04</span><span class="t">候选排序与距离衰减</span><span class="d">得分函数与临界距离</span></div></a>
+<a href="06-pipeline.html"><div class="chap"><span class="no">05</span><span class="t">从 OSM 对象到实体表</span><span class="d">标签、几何与索引记录</span></div></a>
+<a href="02-cellkey.html"><div class="chap"><span class="no">06</span><span class="t">S2 层级与前缀检索</span><span class="d">后代区间与祖先键</span></div></a>
+<a href="retrieval.html"><div class="chap"><span class="no">07</span><span class="t">候选召回与完整性</span><span class="d">采样间距与漏检条件</span></div></a>
+<a href="08-api.html"><div class="chap"><span class="no">08</span><span class="t">门牌插值与地址关联</span><span class="d">锚点方向与奇偶规则</span></div></a>
+<a href="architecture.html"><div class="chap"><span class="no">09</span><span class="t">反查服务的系统架构</span><span class="d">数据流、并发与缓存</span></div></a>
+<a href="01-intro.html"><div class="chap"><span class="no">10</span><span class="t">坐标转换与接口语义</span><span class="d">输入位置与代表坐标</span></div></a>
+<a href="07-diff.html"><div class="chap"><span class="no">11</span><span class="t">索引验证与对照实验</span><span class="d">逐米回放与误差定位</span></div></a>
+</div></section></main><footer><div class="wrap"><a href="../map/">返回地图</a><span class="sp">反向地理编码</span><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div></footer></body></html>

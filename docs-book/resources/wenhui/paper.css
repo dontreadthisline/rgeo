@@ -1,9 +1,9 @@
 :root {
-  --ink:#302a20; --muted:#6c604b; --rule:#cfc2a2; --paper:#faf6e9;
-  --red:#9f3828; --green:#286449; --blue:#35567f; --gold:#936319;
+  --ink:#1c2b2d; --muted:#5f7072; --rule:#c4d7d3; --paper:#faf9f6;
+  --red:#0e6b5c; --green:#0a5246; --blue:#35567f; --gold:#0e6b5c;
   --serif:"Songti SC","Noto Serif CJK SC","Source Han Serif SC","STSong","SimSun",serif;
-  --ia-bg:var(--paper); --ia-panel:#f3ecd8; --ia-accent:var(--red);
-  --ia-accent-deep:#73281d; --ia-border:var(--rule);
+  --ia-bg:var(--paper); --ia-panel:#eef4f2; --ia-accent:var(--red);
+  --ia-accent-deep:#0a5246; --ia-border:var(--rule);
   --gen-font-serif:var(--serif); --bs-body-bg:var(--paper); --bs-body-color:var(--ink);
   --bs-border-color:var(--rule); --bs-link-color:var(--red);
 }
@@ -32,9 +32,9 @@ main.content .chapter-number,main.content .header-section-number,.sidebar-item .
 main.content table {font-variant-numeric:tabular-nums; border-block:1px solid var(--muted);font-size:.9em;line-height:1.65}
 main.content table :is(th,td) {font-family:var(--serif);background:transparent;color:var(--ink);padding:.48em .38em;border-bottom:1px solid var(--rule)}
 main.content table th {border-bottom-color:var(--muted);font-weight:600}
-main.content code:not(pre code) {color:#7c3828;white-space:normal;overflow-wrap:anywhere}
-main.content pre {line-height:1.6;white-space:pre;overflow:auto; background:#f4edda;padding:.9em;font-size:.85em;border-radius:0}
-main.content div.sourceCode {border:0;border-left:2px solid var(--gold);background:#f4edda;border-radius:0}
+main.content code:not(pre code) {color:#0a5246;white-space:normal;overflow-wrap:anywhere}
+main.content pre {line-height:1.6;white-space:pre;overflow:auto; background:#eef4f2;padding:.9em;font-size:.85em;border-radius:0}
+main.content div.sourceCode {border:0;border-left:2px solid var(--gold);background:#eef4f2;border-radius:0}
 main.content .math.display {display:block;max-width:100%;overflow-x:auto;overflow-y:hidden}
 main.content .katex {font-size:1.06em}
 main.content .katex-display {padding:.15em 0}

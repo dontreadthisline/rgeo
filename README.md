@@ -1,18 +1,18 @@
 # rgeo · 反向地理编码
 
-给定一个坐标，rgeo 分别查附近的地名和该点所属的行政区。输入、输出与数据预处理见 [反向地理编码八讲](https://dontreadthisline.github.io/rgeo/)。服务用 Go、Goravel、pgx 和 PostgreSQL，真实数据由 Python 提取 OSM，行政边界另行导入。
+给定一个坐标，rgeo 分别查附近的地名和该点所属的行政区。输入、输出与数据预处理见 [反向地理编码](https://dontreadthisline.github.io/rgeo/)。服务用 Go、Goravel、pgx 和 PostgreSQL，真实数据由 Python 提取 OSM，行政边界另行导入。
 
 ## 文晖路的一次反查
 
-[随书实验](https://dontreadthisline.github.io/rgeo/07-diff.html) 从公开地图中选出杭州文晖路的九个实体。在 WGS84 坐标 `(120.15917, 30.2832)` 查询，半径设为 10 米时只查到文晖路，15 米时首项是可的，100 米时首项为全家。两家店相差 3.26 米，[第六讲](https://dontreadthisline.github.io/rgeo/05-rank.html#threshold) 推导了默认规则下的临界距离。
+[随书实验](https://dontreadthisline.github.io/rgeo/07-diff.html) 从公开地图中选出杭州文晖路的九个实体。在 WGS84 坐标 `(120.15917, 30.2832)` 查询，半径设为 10 米时只查到文晖路，15 米时首项是可的，100 米时首项为全家。两家店到查询点的距离相差 3.26 米。[第四章](https://dontreadthisline.github.io/rgeo/05-rank.html#threshold) 推导了默认规则下的临界距离。
 
-按[第八讲](https://dontreadthisline.github.io/rgeo/07-diff.html#prepare)准备样本，配置应用密钥与专用 PostgreSQL / PostGIS 空库。**`rgeo:migrate` 会删除并重建七张业务表。** 在原始样本库上运行[只读核验程序](docs-book/resources/wenhui/probe.go)，逐米检查 1 至 200 米的反查结果。将 `RGEO_PG_DSN` 设为示例库连接串后执行以下命令。
+按[第十一章](https://dontreadthisline.github.io/rgeo/07-diff.html#prepare)准备样本，配置应用密钥与专用 PostgreSQL / PostGIS 空库。**`rgeo:migrate` 会删除并重建七张业务表。** 在原始样本库上运行[只读核验程序](docs-book/resources/wenhui/probe.go)，逐米检查 1 至 200 米的反查结果。将 `RGEO_PG_DSN` 设为示例库连接串后执行以下命令。
 
 ```bash
 ./scripts/go.sh run ./docs-book/resources/wenhui
 ```
 
-[旧版天井实验](https://dontreadthisline.github.io/rgeo/07-diff.html#yard) 仍可单独运行。[replay.go](docs-book/resources/yard/replay.go) 使用合成几何模拟 SQL 匹配，不需要数据库。
+[天井实验](https://dontreadthisline.github.io/rgeo/07-diff.html#yard) 可以单独运行。[replay.go](docs-book/resources/yard/replay.go) 使用合成几何模拟 SQL 匹配，不需要数据库。
 
 ## HTTP 接口
 
@@ -29,7 +29,7 @@ GET /v1/reverse?lng=120.15917&lat=30.2832&radius=100&num=10
 
 `GET /healthz` 只表示进程能响应。反查参数错误返回 400，服务初始化或查询失败返回 500。没有周边对象时仍返回 200，首项 `type=admin`。每项 `admin_chain` 都描述查询点。`location` 为 WGS84 代表点，距离按点、折线或面分别计算。
 
-## 从源码追一次查询
+## 查询流程与源码
 
 | 路径 | 可检查的中间结果 |
 |:--|:--|
@@ -39,7 +39,7 @@ GET /v1/reverse?lng=120.15917&lat=30.2832&radius=100&num=10
 | [行政区](internal/admin/resolver.go) → [空集回退](internal/fallback/fallback.go) | 查点所在叶格的 31 个前缀，逐级判包含，取最细地名 |
 | [插值](internal/interp/interp.go) | 可选门牌估计，默认关闭 |
 
-## 换成真实数据
+## 导入其他区域
 
 先取一块小区域。Python 与 uv 版本要求见 [pyproject.toml](pipeline/pyproject.toml)。输出目录用新路径，避免同名中间文件混入上次的行。
 
@@ -60,4 +60,4 @@ uv run --project pipeline rgeo-pipeline run-extract --pbf region.osm.pbf --out d
 python3 -m http.server 4888 --bind 127.0.0.1 --directory docs-book/book
 ```
 
-文档构建需要 Quarto。打开 [本地讲义](http://127.0.0.1:4888/)。脚本把序言移到 `book.html`，同步更新搜索结果中的入口，再检查每个搜索目标。
+文档构建需要 Quarto。打开 [本地讲义](http://127.0.0.1:4888/)。脚本把概述移到 `book.html`，同步更新搜索结果中的入口，再检查每个搜索目标。
